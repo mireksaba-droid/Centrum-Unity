@@ -225,10 +225,14 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
     const combinedBookings = useMemo(() => {
         const mappedEvents: Booking[] = groupEvents.map(event => {
             const duration = timeToMinutes(event.endTime) - timeToMinutes(event.startTime);
+            const practitioner = practitionersList.find(p => p.id === event.practitionerId);
+            const leaderName = event.practitionerName || (event.practitionerId === 'guest' ? 'Externí lektor' : practitioner?.name) || 'Lektor';
             return {
                 id: `event-${event.id}`,
                 bookedByUserId: event.practitionerId,
-                bookedByName: 'Skupinová Událost',
+                bookedByName: leaderName,
+                serviceName: event.title,
+                equipment: event.equipment || 'none',
                 date: event.date,
                 time: event.startTime,
                 durationMinutes: duration > 0 ? duration : 60,
@@ -237,11 +241,11 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                 status: 'paid',
                 paymentMethod: 'invoice',
                 createdAt: event.createdAt || new Date().toISOString(),
-                note: `Skupinová událost: ${event.title}`
+                note: `Skupinová akce: ${event.title}`
             } as Booking;
         });
         return [...allBookings, ...mappedEvents];
-    }, [allBookings, groupEvents]);
+    }, [allBookings, groupEvents, practitionersList]);
 
     // Note: getSlotStatus remains here as it's purely view logic (rendering the grid)
     const getSlotStatus = (date: Date, time: string, room: 1 | 2) => {
@@ -294,6 +298,9 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
             return;
         }
         
+        const getEquipmentLabel = (eq?: 'table' | 'futon' | 'none') =>
+            eq === 'futon' ? 'Futon' : eq === 'table' ? 'Lehátko' : 'Volný sál (bez lehátka i futonu)';
+
         if (statusData.status === 'free') {
             setSelectedSlot({
                 date: formatDate(date),
@@ -302,13 +309,32 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
             });
         } else if (statusData.status === 'mine' && statusData.booking) {
             if (statusData.booking.id.startsWith('event-')) {
-                addToast('info', 'Skupinová událost', 'Skupinové události nelze zrušit z kalendáře. Přejděte do Admin panelu.');
+                const eqLabel = getEquipmentLabel(statusData.booking.equipment);
+                addToast(
+                    'info',
+                    'Skupinová akce',
+                    `${statusData.booking.serviceName || 'Skupinová akce'} (${statusData.booking.bookedByName}) · Příprava: ${eqLabel}. Úpravy lze provést v Admin panelu.`
+                );
                 return;
             }
 
             setBookingToCancel(statusData.booking);
         } else if (statusData.status === 'occupied') {
-            addToast('info', 'Obsazeno', 'Tento termín je již rezervován jiným lektorem.');
+            if (statusData.booking?.id.startsWith('event-')) {
+                const eqLabel = getEquipmentLabel(statusData.booking.equipment);
+                addToast(
+                    'info',
+                    'Skupinová akce',
+                    `${statusData.booking.serviceName || 'Skupinová akce'} (${statusData.booking.bookedByName}) · Příprava sálu: ${eqLabel}.`
+                );
+            } else {
+                const eqLabel = getEquipmentLabel(statusData.booking?.equipment || 'table');
+                addToast(
+                    'info',
+                    'Obsazeno',
+                    `Termín má rezervovaný ${statusData.booking?.bookedByName || 'jiný lektor'} · Vybavení: ${eqLabel}.`
+                );
+            }
         } else if (statusData.status === 'cleaning') {
             if (currentUser.role === Role.ADMIN) {
                 // Admin smí vstoupit do úklidové pauzy: pro STEJNÉHO lektora stačí 30 min.
@@ -817,25 +843,40 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                     const renderSubSlot = (roomNum: 1|2, data: typeof r1) => {
                                         let bgClass = roomNum === 1 ? "bg-white hover:bg-stone-50" : "bg-indigo-50/10 hover:bg-indigo-50";
                                         let content = null;
+                                        let cellTitle = '';
+
+                                        const getEqShort = (eq?: 'table' | 'futon' | 'none') =>
+                                            eq === 'futon' ? 'Futon' : eq === 'table' ? 'Lehátko' : 'Volný sál (bez lehátka i futonu)';
                                         
                                         if (data.status === 'past') {
                                             bgClass = "bg-stone-100/60 cursor-not-allowed";
                                         } else if (data.status === 'mine') {
                                             if (data.booking?.id.startsWith('event-')) {
-                                                bgClass = "bg-indigo-500 hover:bg-indigo-600 text-white shadow-sm";
-                                                const eventName = (currentUser.role === Role.ADMIN && data.booking?.bookedByUserId !== currentUser.id) 
-                                                    ? 'Cizí akce' 
-                                                    : 'MOJE AKCE';
-                                                content = <span className="text-[10px] font-bold truncate px-1 uppercase">{eventName}</span>;
+                                                const eq = data.booking?.equipment || 'none';
+                                                const eqText = eq === 'table' ? 'Lehátko' : eq === 'futon' ? 'Futon' : 'Volný sál';
+                                                bgClass = "bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex flex-col items-center justify-center py-0.5 leading-tight";
+                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || ''} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
+                                                content = (
+                                                    <>
+                                                        <span className="text-[9px] font-bold truncate px-1 uppercase max-w-full">Skupinová akce</span>
+                                                        <span className="flex items-center gap-0.5 text-[8px] font-medium text-indigo-100 truncate px-1 mt-0.5 max-w-full">
+                                                            {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
+                                                            {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
+                                                            <span>{eqText}</span>
+                                                        </span>
+                                                    </>
+                                                );
                                             } else {
                                                 const practitioner = practitionersList.find(p => p.id === data.booking?.bookedByUserId);
                                                 const isPending = data.booking?.status === 'awaiting_payment';
+                                                const eq = data.booking?.equipment || 'table';
                                                 const colorClass = practitioner?.colorCode ? `${practitioner.colorCode} hover:opacity-90` : 'bg-emerald-500 hover:bg-emerald-600';
                                                 bgClass = `${colorClass} text-white shadow-sm flex flex-col items-center justify-center py-1 leading-tight ${isPending ? 'opacity-70 ring-2 ring-amber-300 ring-inset' : ''}`;
 
                                                 const displayName = (currentUser.role === Role.ADMIN && data.booking?.bookedByUserId !== currentUser.id)
                                                     ? (data.booking?.bookedByName || 'Obsazeno')
                                                     : 'MOJE';
+                                                cellTitle = `${data.booking?.bookedByName || displayName} · Vybavení: ${getEqShort(eq)}`;
 
                                                 content = (
                                                     <>
@@ -845,9 +886,10 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                                                 <Clock className="w-2.5 h-2.5" /> platba
                                                             </span>
                                                         ) : (
-                                                            <div className="flex gap-1 mt-0.5">
-                                                                {data.booking?.equipment === 'table' && <Bed className="w-3 h-3 text-white/80" />}
-                                                                {data.booking?.equipment === 'futon' && <Layers className="w-3 h-3 text-white/80" />}
+                                                            <div className="flex items-center gap-1 mt-0.5">
+                                                                {eq === 'table' && <Bed className="w-3 h-3 text-white/90" />}
+                                                                {eq === 'futon' && <Layers className="w-3 h-3 text-white/90" />}
+                                                                {eq === 'none' && <span className="text-[8px] text-white/80 font-medium">Bez</span>}
                                                             </div>
                                                         )}
                                                     </>
@@ -855,13 +897,27 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                             }
                                         } else if (data.status === 'occupied') {
                                             if (data.booking?.id.startsWith('event-')) {
-                                                bgClass = "bg-indigo-100 cursor-not-allowed border border-indigo-200";
-                                                content = <span className="text-[9px] font-bold text-indigo-700 truncate px-1">Skupinová Událost</span>;
+                                                const eq = data.booking?.equipment || 'none';
+                                                const eqText = eq === 'table' ? 'Lehátko' : eq === 'futon' ? 'Futon' : 'Volný sál';
+                                                bgClass = "bg-indigo-100 hover:bg-indigo-200/70 cursor-pointer border border-indigo-200 flex flex-col items-center justify-center py-0.5 leading-tight";
+                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || ''} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
+                                                content = (
+                                                    <>
+                                                        <span className="text-[9px] font-bold text-indigo-800 truncate px-1 max-w-full">Skupinová akce</span>
+                                                        <span className="flex items-center gap-0.5 text-[8px] font-semibold text-indigo-600 truncate px-1 mt-0.5 max-w-full">
+                                                            {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
+                                                            {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
+                                                            <span>{eqText}</span>
+                                                        </span>
+                                                    </>
+                                                );
                                             } else {
                                                 const practitioner = practitionersList.find(p => p.id === data.booking?.bookedByUserId);
                                                 const isPending = data.booking?.status === 'awaiting_payment';
+                                                const eq = data.booking?.equipment || 'table';
                                                 const colorClass = practitioner?.colorCode || 'bg-stone-200';
-                                                bgClass = `${colorClass} cursor-not-allowed text-white shadow-sm flex flex-col items-center justify-center py-1 leading-tight ${isPending ? 'opacity-70 ring-2 ring-amber-300 ring-inset' : ''}`;
+                                                bgClass = `${colorClass} cursor-pointer text-white shadow-sm flex flex-col items-center justify-center py-1 leading-tight ${isPending ? 'opacity-70 ring-2 ring-amber-300 ring-inset' : ''}`;
+                                                cellTitle = `${data.booking?.bookedByName || 'Obsazeno'} · Vybavení: ${getEqShort(eq)}`;
                                                 content = (
                                                     <>
                                                         <span className="text-[9px] font-bold truncate px-1 text-center">{data.booking?.bookedByName}</span>
@@ -870,9 +926,10 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                                                 <Clock className="w-2.5 h-2.5" /> platba
                                                             </span>
                                                         ) : (
-                                                            <div className="flex gap-1 mt-0.5">
-                                                                {data.booking?.equipment === 'table' && <Bed className="w-3 h-3 text-white/80" />}
-                                                                {data.booking?.equipment === 'futon' && <Layers className="w-3 h-3 text-white/80" />}
+                                                            <div className="flex items-center gap-1 mt-0.5">
+                                                                {eq === 'table' && <Bed className="w-3 h-3 text-white/90" />}
+                                                                {eq === 'futon' && <Layers className="w-3 h-3 text-white/90" />}
+                                                                {eq === 'none' && <span className="text-[8px] text-white/80 font-medium">Bez</span>}
                                                             </div>
                                                         )}
                                                     </>
@@ -887,6 +944,7 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                         return (
                                             <div 
                                                 onClick={() => handleSlotClick(date, time, roomNum, data)}
+                                                title={cellTitle || undefined}
                                                 className={`flex-1 flex items-center justify-center transition-all cursor-pointer relative ${bgClass} ${roomNum === 1 ? 'border-r border-stone-200' : ''}`}
                                             >
                                                 {content}
@@ -913,11 +971,16 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                 </div>
                 </div>
 
-                <div className="mt-6 flex flex-col md:flex-row gap-2 md:gap-4 text-xs text-stone-400 justify-center items-center text-center">
-                    <div className="flex gap-4">
+                <div className="mt-6 flex flex-col md:flex-row flex-wrap gap-2 md:gap-4 text-xs text-stone-400 justify-center items-center text-center">
+                    <div className="flex flex-wrap justify-center gap-3 md:gap-4">
                         <span className="flex items-center gap-2"><span className="w-3 h-3 bg-stone-50 border border-stone-200"></span> M1 (Malá)</span>
                         <span className="text-stone-300">|</span>
                         <span className="flex items-center gap-2"><span className="w-3 h-3 bg-indigo-50 border border-indigo-100"></span> M2 (Velká)</span>
+                        <span className="text-stone-300">|</span>
+                        <span className="flex items-center gap-1.5 text-indigo-700 font-medium"><span className="w-3 h-3 bg-indigo-100 border border-indigo-200 rounded-xs"></span> Skupinová akce</span>
+                        <span className="text-stone-300">|</span>
+                        <span className="flex items-center gap-1 text-stone-500"><Bed className="w-3.5 h-3.5" /> Lehátko</span>
+                        <span className="flex items-center gap-1 text-stone-500"><Layers className="w-3.5 h-3.5" /> Futon</span>
                     </div>
                     <div className="flex flex-col md:flex-row gap-1 md:gap-4 md:ml-4">
                         <span className="text-amber-600 font-bold">* Úklid: 30 min (stejný lektor) / 60 min (výměna)</span>

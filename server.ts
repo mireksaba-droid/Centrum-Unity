@@ -2861,6 +2861,7 @@ async function startServer() {
         const descParts: string[] = [];
         descParts.push("Typ: Skupinová akce / Workshop");
         descParts.push(`Místnost: ${roomName} (Velká místnost)`);
+        descParts.push("Příprava sálu: " + (ge.equipment === "futon" ? "Futon" : ge.equipment === "table" ? "Lehátko" : "Volný sál (bez lehátka i futonu)"));
         descParts.push(`Čas: ${ge.startTime || ""} – ${ge.endTime || ""}`);
         if (capacity > 0) {
           descParts.push(`Obsazenost: ${registeredCount} / ${capacity} účastníků`);
@@ -3019,6 +3020,7 @@ async function startServer() {
         const descParts: string[] = [];
         descParts.push("Typ: Skupinová akce / Workshop");
         descParts.push(`Místnost: ${roomName} (Velká místnost)`);
+        descParts.push("Příprava sálu: " + (ge.equipment === "futon" ? "Futon" : ge.equipment === "table" ? "Lehátko" : "Volný sál (bez lehátka i futonu)"));
         descParts.push("Lektor: " + leaderName);
         descParts.push(`Čas: ${ge.startTime || ""} – ${ge.endTime || ""}`);
         if (capacity > 0) {

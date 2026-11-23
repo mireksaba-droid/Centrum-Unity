@@ -224,6 +224,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         capacity: 10,
         price: 350,
         practitionerId: '',
+        equipment: 'none',
         ticketTypes: []
     });
 
@@ -268,6 +269,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             setEventForm({ 
                 ...eventToEdit,
                 practitionerName: eventToEdit.practitionerName || '',
+                equipment: eventToEdit.equipment || 'none',
                 ticketTypes: eventToEdit.ticketTypes || []
             });
         } else {
@@ -282,6 +284,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 price: 350,
                 practitionerId: 'guest',
                 practitionerName: '',
+                equipment: 'none',
                 ticketTypes: []
             });
         }
@@ -372,6 +375,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 id: editingEventId,
                 capacity: Number(eventForm.capacity) || 10,
                 price: Number(eventForm.price) || 0,
+                equipment: eventForm.equipment || 'none',
                 ticketTypes: eventForm.ticketTypes || [],
                 practitionerName: practitionerName
             };
@@ -387,6 +391,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 endTime: eventForm.endTime!,
                 capacity: Number(eventForm.capacity) || 10,
                 price: Number(eventForm.price) || 0,
+                equipment: eventForm.equipment || 'none',
                 ticketTypes: eventForm.ticketTypes || [],
                 practitionerId: eventForm.practitionerId!,
                 practitionerName: practitionerName,
@@ -5649,6 +5654,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         <div className="flex items-center gap-2 text-sm text-stone-600">
                                             <DollarSign className="w-4 h-4" /> {event.price} Kč
                                         </div>
+                                        <div className="flex items-center gap-2 text-xs font-semibold text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded-lg px-2.5 py-1 w-fit">
+                                            {event.equipment === 'table' ? (
+                                                <><Bed className="w-3.5 h-3.5" /> Příprava: Lehátko</>
+                                            ) : event.equipment === 'futon' ? (
+                                                <><Layers className="w-3.5 h-3.5" /> Příprava: Futon</>
+                                            ) : (
+                                                <><span>Příprava: Volný sál (bez lehátka i futonu)</span></>
+                                            )}
+                                        </div>
                                         <p className="text-sm text-stone-500 line-clamp-2 mt-2">{event.description}</p>
                                     </div>
                                     <div className="p-4 border-t border-stone-100 bg-stone-50 flex justify-between items-center">
@@ -5886,6 +5900,60 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             </p>
                                         </div>
                                     )}
+                                </div>
+
+                                <div className="md:col-span-2">
+                                    <label className="block text-sm font-bold text-stone-700 mb-1.5">Příprava sálu / Vybavení (Velká místnost M2)</label>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setEventForm({ ...eventForm, equipment: 'none' })}
+                                            className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                                                (eventForm.equipment || 'none') === 'none'
+                                                    ? 'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-300 shadow-xs'
+                                                    : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
+                                            }`}
+                                        >
+                                            <X className="w-4 h-4 text-indigo-600 shrink-0" />
+                                            <div>
+                                                <div className="text-xs font-bold">Volný sál</div>
+                                                <div className="text-[11px] text-stone-500">Bez lehátka i futonu</div>
+                                            </div>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEventForm({ ...eventForm, equipment: 'table' })}
+                                            className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                                                eventForm.equipment === 'table'
+                                                    ? 'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-300 shadow-xs'
+                                                    : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
+                                            }`}
+                                        >
+                                            <Bed className="w-4 h-4 text-indigo-600 shrink-0" />
+                                            <div>
+                                                <div className="text-xs font-bold">Lehátko</div>
+                                                <div className="text-[11px] text-stone-500">Připravit masážní stůl</div>
+                                            </div>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEventForm({ ...eventForm, equipment: 'futon' })}
+                                            className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                                                eventForm.equipment === 'futon'
+                                                    ? 'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-300 shadow-xs'
+                                                    : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
+                                            }`}
+                                        >
+                                            <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
+                                            <div>
+                                                <div className="text-xs font-bold">Futon</div>
+                                                <div className="text-[11px] text-stone-500">Připravit futon na zem</div>
+                                            </div>
+                                        </button>
+                                    </div>
+                                    <p className="text-[11px] text-stone-500 mt-1.5">
+                                        Ostatní lektoři tuto informaci uvidí v kalendáři přímo u štítku „Skupinová akce“, aby věděli, jak sál připravit nebo sklidit.
+                                    </p>
                                 </div>
 
                                 <div className="md:col-span-2 border-t border-stone-100 pt-6">

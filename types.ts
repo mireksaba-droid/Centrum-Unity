@@ -139,6 +139,7 @@ export interface GroupEvent {
   price: number; // Cena za osobu (výchozí základní cena)
   ticketTypes?: TicketType[]; // Novinka: Více variant vstupenek
   room: 2; // Zatím natvrdo uzamčeno na Velkou místnost (2)
+  equipment?: 'none' | 'table' | 'futon'; // Příprava sálu / vybavení (výchozí 'none' = volný sál bez lehátka i futonu)
   createdAt: string;
   currentRegistrations?: number;
 }

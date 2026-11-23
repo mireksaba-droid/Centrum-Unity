@@ -106,7 +106,8 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
     - **Notifikace:** Lektorovi je odeslán e-mail `generateShortenEmail` s informací o zkrácení o X minut a částce vrácené na kartu. Uvolněný čas je ihned k dispozici pro ostatní rezervace.
 
 ### C. Skupinové události (veřejné)
-Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou a cenou. Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
+Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou, cenou a volbou přípravy sálu (`equipment`: výchozí *Volný sál – bez lehátka i futonu*, případně *Lehátko* či *Futon*). Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
+*   **Zobrazení v kalendáři (`StudioSchedule.tsx`) a ICS feedech:** Všechny skupinové události se v rozvrhu jednotně zobrazují jako **„Skupinová akce“** (místo obecného „Cizí akce“) spolu s jasnou informací o přípravě sálu (*Volný sál*, *Lehátko*, nebo *Futon*) přímo v buňce kalendáře, při najetí myší i po kliknutí na termín.
 *   **Pravidlo počítání kapacity:** Do celkové obsazenosti akce se započítávají pouze aktivní registrace (ve stavu `paid`, `awaiting_payment` atd.). Registrace, které byly stornovány (`cancelled`), se do celkového počtu obsazených míst nezapočítávají, takže automaticky uvolňují kapacitu sálu zpět pro ostatní zájemce.
 *   **Notifikace pro správce (Eva):** Při každé nové registraci či změně stavu registrace na skupinovou akci je automaticky odesílán e-mail na adresu správkyně `kadlecova-eva@seznam.cz` (nebo dle env `ADMIN_NOTIFICATION_EMAIL` / profilu `admin`), viz sekce 6.
 
