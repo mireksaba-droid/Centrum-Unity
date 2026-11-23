@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Booking, Practitioner, Service, Role, GroupEvent, EventRegistration, ReferralStats, PractitionerBIMetrics, MonthlyBIReport } from '../types';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, Legend } from 'recharts';
-import { Users, Calendar, DollarSign, TrendingUp, Search, MoreHorizontal, Settings, ShieldAlert, Edit, Trash2, CheckCircle, XCircle, Clock, Filter, Eye, EyeOff, Activity, Layers, Bed, BoxSelect, AlertTriangle, Trophy, LogOut, Plus, X, Save, Lock, Megaphone, Link, ChevronDown, ChevronUp, ChevronRight, RefreshCw, Loader2, Smartphone, BarChart3, Globe, ArrowRight, ShieldCheck, Check, Scissors, Download, FileSpreadsheet, ArrowUpDown, Percent } from 'lucide-react';
+import { Users, Calendar, DollarSign, TrendingUp, Search, MoreHorizontal, Settings, ShieldAlert, Edit, Trash2, CheckCircle, XCircle, Clock, Filter, Eye, EyeOff, Activity, Layers, Bed, BoxSelect, AlertTriangle, Trophy, LogOut, Plus, X, Save, Lock, Megaphone, Link, ChevronDown, ChevronUp, ChevronRight, RefreshCw, Loader2, Smartphone, BarChart3, Globe, ArrowRight, ShieldCheck, Check, Scissors, Download, FileSpreadsheet, ArrowUpDown, Percent, Calculator, CreditCard } from 'lucide-react';
 import Button from '../components/Button';
 import StudioSchedule from './StudioSchedule';
 import RescheduleModal from '../components/RescheduleModal';
@@ -111,7 +111,19 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const [biSelectedMonth, setBiSelectedMonth] = useState<string>('current');
     const [biExpandedLecturer, setBiExpandedLecturer] = useState<string | null>(null);
     const [biFilterOnlyActive, setBiFilterOnlyActive] = useState<boolean>(true);
-    const [biSortBy, setBiSortBy] = useState<'revenue' | 'hours' | 'occupancy' | 'default'>('revenue');
+    const [biSortBy, setBiSortBy] = useState<'revenue' | 'hours' | 'occupancy' | 'bookings' | 'default'>('revenue');
+    const [biChartMetric, setBiChartMetric] = useState<'hours' | 'bookings'>('hours');
+
+    // === SIMULÁTOR NÁKLADŮ GOPAY & POČTU TRANSAKCÍ ===
+    const [gopaySimSourceMonth, setGopaySimSourceMonth] = useState<string>('');
+    const [gopaySimTxCount, setGopaySimTxCount] = useState<number>(126);
+    const [gopaySimAvgPrice, setGopaySimAvgPrice] = useState<number>(681);
+    const [gopaySimPreset, setGopaySimPreset] = useState<'promo' | 'start' | 'standard' | 'custom'>('standard');
+    const [gopaySimPercentFee, setGopaySimPercentFee] = useState<number>(2.2);
+    const [gopaySimFixedFee, setGopaySimFixedFee] = useState<number>(3);
+    const [gopaySimMonthlyBaseFee, setGopaySimMonthlyBaseFee] = useState<number>(190);
+    const [gopaySimFreeLimit, setGopaySimFreeLimit] = useState<number>(0);
+    const [gopaySimInitialized, setGopaySimInitialized] = useState<boolean>(false);
 
     // === AUDIT A MONITORING PŘESUNŮ (RESCHEDULE AUDIT) ===
     const [rescheduleFilterType, setRescheduleFilterType] = useState<'all' | 'suspicious' | 'late' | 'sixDay' | 'safe' | 'active'>('all');
@@ -1177,9 +1189,205 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 if (b.hoursSharePercent !== a.hoursSharePercent) return b.hoursSharePercent - a.hoursSharePercent;
                 return b.totalRevenue - a.totalRevenue;
             });
+        } else if (biSortBy === 'bookings') {
+            list.sort((a, b) => {
+                if (b.bookingCount !== a.bookingCount) return b.bookingCount - a.bookingCount;
+                if (b.totalRevenue !== a.totalRevenue) return b.totalRevenue - a.totalRevenue;
+                return a.name.localeCompare(b.name);
+            });
         }
         return list;
     }, [selectedBIReport, biFilterOnlyActive, biSortBy]);
+
+    // Měsíční přehled reálných online plateb přes GoPay (počet transakcí vs. obrat)
+    const gopayMonthlyStats = useMemo(() => {
+        const map = new Map<string, {
+            key: string;
+            label: string;
+            txCount: number;
+            grossVolume: number;
+            refundCount: number;
+            refundVolume: number;
+            totalHours: number;
+            avgPrice: number;
+            excessOver50k: number;
+        }>();
+
+        const ensureMonth = (key: string) => {
+            if (!map.has(key)) {
+                const [yy, mm] = key.split('-').map(Number);
+                const d = new Date(yy, (mm || 1) - 1, 1);
+                const rawLabel = d.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' });
+                const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+                map.set(key, {
+                    key,
+                    label,
+                    txCount: 0,
+                    grossVolume: 0,
+                    refundCount: 0,
+                    refundVolume: 0,
+                    totalHours: 0,
+                    avgPrice: 0,
+                    excessOver50k: 0
+                });
+            }
+            return map.get(key)!;
+        };
+
+        allBookings.forEach(b => {
+            if (isIgnoredName(b.bookedByName)) return;
+            const price = Math.max(0, Number(b.price) || 0);
+            if (b.paidAt && b.paymentId && price > 0) {
+                const paidMonth = b.paidAt.slice(0, 7);
+                if (/^\d{4}-\d{2}$/.test(paidMonth)) {
+                    const rec = ensureMonth(paidMonth);
+                    const baseAmt = (b.extendedAt && !b.extendedAt.startsWith(paidMonth) && b.originalPrice)
+                        ? Number(b.originalPrice)
+                        : price;
+                    rec.txCount += 1;
+                    rec.grossVolume += baseAmt;
+                    rec.totalHours += (Number(b.durationMinutes) || 60) / 60;
+                }
+            }
+            // Doplatky za prodloužení přes GoPay
+            if (b.extendedAt && b.extensionPaymentId && b.originalPrice && price > Number(b.originalPrice)) {
+                const extMonth = b.extendedAt.slice(0, 7);
+                if (/^\d{4}-\d{2}$/.test(extMonth)) {
+                    const rec = ensureMonth(extMonth);
+                    rec.txCount += 1;
+                    rec.grossVolume += (price - Number(b.originalPrice));
+                }
+            }
+            // Refundace v daném měsíci
+            if (b.cancelledAt && Number(b.refundAmount) > 0 && b.paymentId) {
+                const refMonth = b.cancelledAt.slice(0, 7);
+                if (/^\d{4}-\d{2}$/.test(refMonth)) {
+                    const rec = ensureMonth(refMonth);
+                    rec.refundCount += 1;
+                    rec.refundVolume += Number(b.refundAmount);
+                }
+            }
+        });
+
+        // Placené skupinové události přes GoPay
+        eventRegistrations.forEach(reg => {
+            if (reg.paymentStatus === 'paid' && reg.paymentId && reg.registeredAt) {
+                const ev = groupEvents.find(e => e.id === reg.eventId);
+                const amt = Number(reg.ticketTypePrice ?? ev?.price ?? 0);
+                if (amt > 0) {
+                    const mKey = reg.registeredAt.slice(0, 7);
+                    if (/^\d{4}-\d{2}$/.test(mKey)) {
+                        const rec = ensureMonth(mKey);
+                        rec.txCount += 1;
+                        rec.grossVolume += amt;
+                    }
+                }
+            }
+        });
+
+        const months = Array.from(map.values())
+            .filter(m => m.txCount > 0)
+            .map(m => ({
+                ...m,
+                totalHours: Number(m.totalHours.toFixed(1)),
+                avgPrice: m.txCount > 0 ? Math.round(m.grossVolume / m.txCount) : 0,
+                excessOver50k: Math.max(0, m.grossVolume - 50000)
+            }))
+            .sort((a, b) => b.key.localeCompare(a.key));
+
+        return { months };
+    }, [allBookings, eventRegistrations, groupEvents]);
+
+    useEffect(() => {
+        if (!gopaySimInitialized && gopayMonthlyStats.months.length > 0) {
+            // Výchozí předvyplnění: preferujeme poslední celý měsíc (nebo nejnovější dostupný)
+            const now = new Date();
+            const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const preferred = gopayMonthlyStats.months.find(m => m.key !== currentKey) || gopayMonthlyStats.months[0];
+            if (preferred) {
+                setGopaySimSourceMonth(preferred.key);
+                setGopaySimTxCount(preferred.txCount);
+                setGopaySimAvgPrice(preferred.avgPrice || 700);
+                setGopaySimInitialized(true);
+            }
+        }
+    }, [gopayMonthlyStats.months, gopaySimInitialized]);
+
+    const applyGopayMonthToSimulator = (monthKey: string) => {
+        setGopaySimSourceMonth(monthKey);
+        const found = gopayMonthlyStats.months.find(m => m.key === monthKey);
+        if (found) {
+            setGopaySimTxCount(found.txCount);
+            setGopaySimAvgPrice(found.avgPrice || 700);
+        }
+    };
+
+    const applyGopayPreset = (preset: 'promo' | 'start' | 'standard') => {
+        setGopaySimPreset(preset);
+        if (preset === 'promo') {
+            setGopaySimFreeLimit(50000);
+            setGopaySimPercentFee(1.0);
+            setGopaySimFixedFee(0);
+            setGopaySimMonthlyBaseFee(0);
+        } else if (preset === 'start') {
+            setGopaySimFreeLimit(0);
+            setGopaySimPercentFee(0.95);
+            setGopaySimFixedFee(0);
+            setGopaySimMonthlyBaseFee(80);
+        } else {
+            setGopaySimFreeLimit(0);
+            setGopaySimPercentFee(2.2);
+            setGopaySimFixedFee(3);
+            setGopaySimMonthlyBaseFee(190);
+        }
+    };
+
+    const gopaySimResult = useMemo(() => {
+        const txCount = Math.max(0, Math.round(gopaySimTxCount || 0));
+        const avgPrice = Math.max(0, Math.round(gopaySimAvgPrice || 0));
+        const totalTurnover = txCount * avgPrice;
+        const freeLimit = Math.max(0, gopaySimFreeLimit || 0);
+        const billableTurnover = Math.max(0, totalTurnover - freeLimit);
+        const billableRatio = totalTurnover > 0 ? billableTurnover / totalTurnover : 0;
+        const billableTxCount = freeLimit > 0 ? Math.round(txCount * billableRatio) : txCount;
+
+        const fixedCost = Math.round(billableTxCount * (gopaySimFixedFee || 0));
+        const percentCost = Math.round(billableTurnover * ((gopaySimPercentFee || 0) / 100));
+        // Pravidlo GoPay: poplatek za vedení (190 Kč / 80 Kč) se platí JEN při obratu pod 50 000 Kč
+        const managementCost = totalTurnover >= 50000 || freeLimit > 0 ? 0 : Math.round(gopaySimMonthlyBaseFee || 0);
+        const totalMonthlyCost = fixedCost + percentCost + managementCost;
+        const effectiveRatePercent = totalTurnover > 0 ? Number(((totalMonthlyCost / totalTurnover) * 100).toFixed(2)) : 0;
+        const costPerBooking = txCount > 0 ? Math.round((totalMonthlyCost / txCount) * 10) / 10 : 0;
+
+        // Pro rychlé srovnání ukážeme i běžný tarif Start/Růst (0,95 % + 0 Kč) pro stejný objem
+        const startRateCost = Math.round(totalTurnover * 0.0095) + (totalTurnover >= 50000 ? 0 : 80);
+        const monthlySavingsWithBetterRate = Math.max(0, totalMonthlyCost - startRateCost);
+
+        return {
+            txCount,
+            avgPrice,
+            totalTurnover,
+            freeLimit,
+            billableTurnover,
+            billableTxCount,
+            fixedCost,
+            percentCost,
+            managementCost,
+            totalMonthlyCost,
+            totalYearlyCost: totalMonthlyCost * 12,
+            effectiveRatePercent,
+            costPerBooking,
+            startRateCost,
+            monthlySavingsWithBetterRate
+        };
+    }, [
+        gopaySimTxCount,
+        gopaySimAvgPrice,
+        gopaySimPercentFee,
+        gopaySimFixedFee,
+        gopaySimMonthlyBaseFee,
+        gopaySimFreeLimit
+    ]);
 
     const handleExportBICSV = () => {
         if (!selectedBIReport) return;
@@ -2822,6 +3030,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             >
                                                 <option value="revenue">Dle tržby (od největší)</option>
                                                 <option value="hours">Dle hodin (od nejvíce)</option>
+                                                <option value="bookings">Dle počtu rezervací (od nejvíce)</option>
                                                 <option value="occupancy">Dle obsazenosti (%)</option>
                                                 <option value="default">Dle profilů studia (Pravidlo 1)</option>
                                             </select>
@@ -2936,33 +3145,65 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             </div>
                                         </div>
 
-                                        {/* Graf 2: Rezervované hodiny per lektor */}
+                                        {/* Graf 2: Rezervované hodiny NEBO Počet rezervací per lektor */}
                                         <div className="p-4 bg-stone-50/70 border border-stone-200 rounded-xl">
-                                            <h4 className="text-xs font-bold text-stone-800 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                                                <Clock className="w-3.5 h-3.5 text-emerald-600" /> Rezervované hodiny v sálech ({selectedBIReport.label})
-                                            </h4>
-                                            <p className="text-[11px] text-stone-500 mb-3">Kolik hodin strávil lektor v sálech a podíl na vytížení.</p>
+                                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                                <h4 className="text-xs font-bold text-stone-800 uppercase tracking-wider flex items-center gap-1.5">
+                                                    <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                                                    {biChartMetric === 'hours' ? 'Rezervované hodiny v sálech' : 'Počet rezervací v sálech'} ({selectedBIReport.label})
+                                                </h4>
+                                                <div className="inline-flex rounded-lg bg-white border border-stone-200 p-0.5 text-[10px] font-bold">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setBiChartMetric('hours')}
+                                                        className={`px-2 py-0.5 rounded-md transition-colors ${biChartMetric === 'hours' ? 'bg-emerald-600 text-white' : 'text-stone-500 hover:text-stone-800'}`}
+                                                    >
+                                                        Hodiny
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setBiChartMetric('bookings')}
+                                                        className={`px-2 py-0.5 rounded-md transition-colors ${biChartMetric === 'bookings' ? 'bg-indigo-600 text-white' : 'text-stone-500 hover:text-stone-800'}`}
+                                                    >
+                                                        Počet rezervací
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <p className="text-[11px] text-stone-500 mb-3">
+                                                {biChartMetric === 'hours'
+                                                    ? 'Kolik hodin strávil lektor v sálech a podíl na vytížení.'
+                                                    : 'Kolik samostatných rezervací (transakcí) jednotliví lektoři vytvořili.'}
+                                            </p>
                                             <div className="h-48">
                                                 <ResponsiveContainer width="100%" height="100%">
                                                     <BarChart
-                                                        data={[...selectedBIReport.practitioners].filter(p => p.reservedHours > 0).sort((a, b) => b.reservedHours - a.reservedHours).slice(0, 8)}
+                                                        data={[...selectedBIReport.practitioners]
+                                                            .filter(p => biChartMetric === 'hours' ? p.reservedHours > 0 : p.bookingCount > 0)
+                                                            .sort((a, b) => biChartMetric === 'hours' ? b.reservedHours - a.reservedHours : b.bookingCount - a.bookingCount)
+                                                            .slice(0, 8)}
                                                         layout="vertical"
                                                         margin={{ top: 0, right: 30, left: 10, bottom: 0 }}
                                                     >
                                                         <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
-                                                        <XAxis type="number" unit=" h" tick={{ fontSize: 10 }} />
+                                                        <XAxis type="number" unit={biChartMetric === 'hours' ? ' h' : '×'} tick={{ fontSize: 10 }} />
                                                         <YAxis dataKey="name" type="category" width={95} tick={{ fontSize: 11, fontWeight: 600 }} />
                                                         <Tooltip
                                                             contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12px' }}
                                                             formatter={(val: any, _name: any, item: any) => [
-                                                                `${Number(val).toLocaleString('cs-CZ')} h (${item?.payload?.hoursSharePercent} % z rezervovaného času studia)`,
-                                                                'Rezervováno'
+                                                                biChartMetric === 'hours'
+                                                                    ? `${Number(val).toLocaleString('cs-CZ')} h (${item?.payload?.hoursSharePercent} % z rezervovaného času studia)`
+                                                                    : `${Number(val)}× rezervací (${item?.payload?.reservedHours} h · ${item?.payload?.totalRevenue?.toLocaleString()} Kč)`,
+                                                                biChartMetric === 'hours' ? 'Rezervováno' : 'Počet rezervací'
                                                             ]}
                                                         />
-                                                        <Bar dataKey="reservedHours" fill="#10b981" radius={[0, 4, 4, 0]} barSize={16}>
-                                                            {[...selectedBIReport.practitioners].filter(p => p.reservedHours > 0).sort((a, b) => b.reservedHours - a.reservedHours).slice(0, 8).map((_, index) => (
-                                                                <Cell key={`bar-hours-${index}`} fill={index === 0 ? '#10b981' : '#14b8a6'} />
-                                                            ))}
+                                                        <Bar dataKey={biChartMetric === 'hours' ? 'reservedHours' : 'bookingCount'} fill={biChartMetric === 'hours' ? '#10b981' : '#4f46e5'} radius={[0, 4, 4, 0]} barSize={16}>
+                                                            {[...selectedBIReport.practitioners]
+                                                                .filter(p => biChartMetric === 'hours' ? p.reservedHours > 0 : p.bookingCount > 0)
+                                                                .sort((a, b) => biChartMetric === 'hours' ? b.reservedHours - a.reservedHours : b.bookingCount - a.bookingCount)
+                                                                .slice(0, 8)
+                                                                .map((_, index) => (
+                                                                    <Cell key={`bar-metric-${index}`} fill={biChartMetric === 'hours' ? (index === 0 ? '#10b981' : '#14b8a6') : (index === 0 ? '#4f46e5' : '#818cf8')} />
+                                                                ))}
                                                         </Bar>
                                                     </BarChart>
                                                 </ResponsiveContainer>
@@ -3018,7 +3259,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                                         Podíl na vytížení studia {biSortBy === 'occupancy' && <span className="text-indigo-600 font-extrabold text-xs">▼</span>}
                                                     </span>
                                                 </th>
-                                                <th className="py-3 px-3.5 text-right">Rezervace</th>
+                                                <th 
+                                                    onClick={() => setBiSortBy('bookings')}
+                                                    className={`py-3 px-3.5 text-right cursor-pointer hover:text-stone-900 transition-colors select-none ${
+                                                        biSortBy === 'bookings' ? 'text-indigo-950 bg-indigo-50/70 font-black' : ''
+                                                    }`}
+                                                    title="Kliknutím seřadit dle počtu rezervací od nejvíce po nejméně"
+                                                >
+                                                    <span className="inline-flex items-center gap-1 justify-end w-full">
+                                                        Rezervace {biSortBy === 'bookings' && <span className="text-indigo-600 font-extrabold text-xs">▼</span>}
+                                                    </span>
+                                                </th>
                                                 <th className="py-3 px-3.5 text-right">Průměr / h</th>
                                                 <th className="py-3 px-3.5 text-center">Detail</th>
                                             </tr>
@@ -3247,6 +3498,310 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             </tfoot>
                                         )}
                                     </table>
+                                </div>
+                            </div>
+
+                            {/* SECTION: KALKULAČKA A VÝHLED NÁKLADŮ GOPAY (POČET REZERVACÍ & POPLATKY) */}
+                            <div className="bg-white p-6 sm:p-7 rounded-2xl border border-stone-200 shadow-sm space-y-6">
+                                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-stone-100">
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                                            <Calculator className="w-5 h-5" />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-lg sm:text-xl font-bold text-stone-900 flex flex-wrap items-center gap-2">
+                                                Kalkulačka nákladů GoPay &amp; Počet online rezervací
+                                                <span className="text-[11px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 px-2.5 py-0.5 rounded-full border border-amber-200">
+                                                    Plánování 2027
+                                                </span>
+                                            </h3>
+                                            <p className="text-xs text-stone-500 mt-0.5">
+                                                Nastavte si libovolný počet online rezervací (transakcí) a cenu, nebo načtěte reálná měsíční data ze studia pro výpočet poplatků brány.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {gopayMonthlyStats.months.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-xs font-semibold text-stone-500">Načíst reálný měsíc:</span>
+                                            <select
+                                                value={gopaySimSourceMonth}
+                                                onChange={(e) => applyGopayMonthToSimulator(e.target.value)}
+                                                className="bg-stone-50 border border-stone-300 text-stone-800 text-xs font-bold rounded-lg px-3 py-1.5 outline-none focus:ring-2 focus:ring-amber-500"
+                                            >
+                                                {gopayMonthlyStats.months.map(m => (
+                                                    <option key={m.key} value={m.key}>
+                                                        {m.label}: {m.txCount} rezervací ({m.grossVolume.toLocaleString()} Kč)
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Rychlý přehled reálných online plateb po měsících */}
+                                {gopayMonthlyStats.months.length > 0 && (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                                        {gopayMonthlyStats.months.slice(0, 5).map(m => (
+                                            <button
+                                                key={m.key}
+                                                type="button"
+                                                onClick={() => applyGopayMonthToSimulator(m.key)}
+                                                className={`text-left p-3 rounded-xl border transition-all ${
+                                                    gopaySimSourceMonth === m.key
+                                                        ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200'
+                                                        : 'bg-stone-50/60 border-stone-200 hover:bg-stone-100/80'
+                                                }`}
+                                            >
+                                                <div className="text-xs font-bold text-stone-800">{m.label}</div>
+                                                <div className="text-base font-extrabold text-indigo-950 mt-1">
+                                                    {m.txCount} transakcí
+                                                </div>
+                                                <div className="text-[11px] text-stone-600 mt-0.5">
+                                                    {m.grossVolume.toLocaleString()} Kč · {m.totalHours} h
+                                                </div>
+                                                <div className="text-[10px] text-stone-400 mt-0.5">
+                                                    Ø {m.avgPrice} Kč / rezervace
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Interaktivní nastavení simulátoru */}
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                                    {/* Levý sloupec: Vstupy (počet rezervací, cena, sazby) */}
+                                    <div className="lg:col-span-7 space-y-5 bg-stone-50/70 p-5 rounded-xl border border-stone-200">
+                                        {/* Přepínač předvoleb tarifu */}
+                                        <div>
+                                            <div className="text-xs font-bold text-stone-700 uppercase tracking-wide mb-2">
+                                                Vyberte scénář tarifu GoPay:
+                                            </div>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => applyGopayPreset('promo')}
+                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                        gopaySimPreset === 'promo'
+                                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                                                    }`}
+                                                >
+                                                    🎁 Akce zdarma do 50 tis. (~1 % nad limit)
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => applyGopayPreset('start')}
+                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                        gopaySimPreset === 'start'
+                                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                                                    }`}
+                                                >
+                                                    ✨ Běžná sazba po akci (0,95 % + 0 Kč)
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => applyGopayPreset('standard')}
+                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                        gopaySimPreset === 'standard'
+                                                            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                                                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                                                    }`}
+                                                >
+                                                    📋 Základní / horší ceník (2,2 % + 3 Kč)
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Hlavní vstupy: Počet rezervací + Průměrná cena / Celkový obrat */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                            <div className="bg-white p-3.5 rounded-xl border border-indigo-200 shadow-2xs">
+                                                <label className="block text-[11px] font-bold text-indigo-900 uppercase tracking-wide mb-1.5">
+                                                    Počet rezervací / měs.
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    max={2000}
+                                                    value={gopaySimTxCount}
+                                                    onChange={(e) => setGopaySimTxCount(Math.max(0, Number(e.target.value) || 0))}
+                                                    className="w-full text-lg font-extrabold text-stone-900 border border-stone-300 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                                />
+                                                <input
+                                                    type="range"
+                                                    min={10}
+                                                    max={300}
+                                                    step={5}
+                                                    value={Math.min(300, gopaySimTxCount)}
+                                                    onChange={(e) => setGopaySimTxCount(Number(e.target.value))}
+                                                    className="w-full mt-2 accent-indigo-600"
+                                                />
+                                            </div>
+
+                                            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+                                                <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-1.5">
+                                                    Průměrná cena 1 rez. (Kč)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={25}
+                                                    value={gopaySimAvgPrice}
+                                                    onChange={(e) => setGopaySimAvgPrice(Math.max(0, Number(e.target.value) || 0))}
+                                                    className="w-full text-lg font-extrabold text-stone-900 border border-stone-300 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                                />
+                                                <div className="text-[10px] text-stone-400 mt-1.5">
+                                                    Typicky v Unity ~680–715 Kč
+                                                </div>
+                                            </div>
+
+                                            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+                                                <label className="block text-[11px] font-bold text-stone-600 uppercase tracking-wide mb-1.5">
+                                                    Měsíční obrat (Kč)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={1000}
+                                                    value={gopaySimResult.totalTurnover}
+                                                    onChange={(e) => {
+                                                        const newVol = Math.max(0, Number(e.target.value) || 0);
+                                                        const count = Math.max(1, gopaySimTxCount || 1);
+                                                        setGopaySimAvgPrice(Math.round(newVol / count));
+                                                    }}
+                                                    className="w-full text-lg font-extrabold text-emerald-800 border border-stone-300 rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                                />
+                                                <div className="text-[10px] text-stone-500 mt-1.5">
+                                                    {gopaySimResult.totalTurnover >= 50000
+                                                        ? '✅ Nad 50 tis. Kč (bez poplatku za vedení)'
+                                                        : '⚠️ Pod 50 tis. Kč (účtuje se vedení)'}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Detailní parametry sazebníku */}
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-stone-500 uppercase mb-1">Sazba (%)</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.05"
+                                                    min={0}
+                                                    value={gopaySimPercentFee}
+                                                    onChange={(e) => {
+                                                        setGopaySimPreset('custom');
+                                                        setGopaySimPercentFee(Math.max(0, Number(e.target.value) || 0));
+                                                    }}
+                                                    className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-stone-500 uppercase mb-1">Za transakci (Kč)</label>
+                                                <input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min={0}
+                                                    value={gopaySimFixedFee}
+                                                    onChange={(e) => {
+                                                        setGopaySimPreset('custom');
+                                                        setGopaySimFixedFee(Math.max(0, Number(e.target.value) || 0));
+                                                    }}
+                                                    className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-stone-500 uppercase mb-1">Vedení &lt; 50 tis. (Kč)</label>
+                                                <input
+                                                    type="number"
+                                                    step="10"
+                                                    min={0}
+                                                    value={gopaySimMonthlyBaseFee}
+                                                    onChange={(e) => {
+                                                        setGopaySimPreset('custom');
+                                                        setGopaySimMonthlyBaseFee(Math.max(0, Number(e.target.value) || 0));
+                                                    }}
+                                                    className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-stone-500 uppercase mb-1">Limit zdarma (Kč)</label>
+                                                <input
+                                                    type="number"
+                                                    step="5000"
+                                                    min={0}
+                                                    value={gopaySimFreeLimit}
+                                                    onChange={(e) => {
+                                                        setGopaySimPreset('custom');
+                                                        setGopaySimFreeLimit(Math.max(0, Number(e.target.value) || 0));
+                                                    }}
+                                                    className="w-full bg-white border border-stone-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Pravý sloupec: Výsledný rozpočet nákladů */}
+                                    <div className="lg:col-span-5 flex flex-col justify-between bg-gradient-to-br from-stone-900 via-stone-900 to-indigo-950 text-white p-5 rounded-xl shadow-sm space-y-4">
+                                        <div>
+                                            <div className="flex items-center justify-between text-xs text-stone-300 mb-1">
+                                                <span className="uppercase tracking-wider font-bold">Odhad nákladů GoPay za měsíc</span>
+                                                <CreditCard className="w-4 h-4 text-amber-400" />
+                                            </div>
+                                            <div className="flex items-baseline gap-3">
+                                                <span className="text-3xl sm:text-4xl font-black text-amber-300 font-heading">
+                                                    {gopaySimResult.totalMonthlyCost.toLocaleString()} Kč
+                                                </span>
+                                                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-white/10 text-amber-200">
+                                                    efektivně {gopaySimResult.effectiveRatePercent} %
+                                                </span>
+                                            </div>
+                                            <div className="text-xs text-stone-300 mt-1">
+                                                Ročně cca <strong>{gopaySimResult.totalYearlyCost.toLocaleString()} Kč</strong> · Průměrně <strong>{gopaySimResult.costPerBooking} Kč</strong> na 1 rezervaci
+                                            </div>
+                                        </div>
+
+                                        <div className="space-y-2 text-xs border-t border-white/10 pt-3">
+                                            <div className="flex justify-between text-stone-300">
+                                                <span>Zpoplatněný obrat ({gopaySimFreeLimit > 0 ? 'nad limit 50 tis.' : 'celý obrat'}):</span>
+                                                <strong className="text-white">{gopaySimResult.billableTurnover.toLocaleString()} Kč</strong>
+                                            </div>
+                                            <div className="flex justify-between text-stone-300">
+                                                <span>Procentuální poplatek ({gopaySimPercentFee} %):</span>
+                                                <strong className="text-white">{gopaySimResult.percentCost.toLocaleString()} Kč</strong>
+                                            </div>
+                                            <div className="flex justify-between text-stone-300">
+                                                <span>Fixní poplatek ({gopaySimResult.billableTxCount}× {gopaySimFixedFee} Kč):</span>
+                                                <strong className="text-white">{gopaySimResult.fixedCost.toLocaleString()} Kč</strong>
+                                            </div>
+                                            <div className="flex justify-between text-stone-300">
+                                                <span>Vedení a správa brány:</span>
+                                                <strong className={gopaySimResult.managementCost === 0 ? 'text-emerald-400' : 'text-white'}>
+                                                    {gopaySimResult.managementCost === 0 ? '0 Kč (nad 50 tis. zdarma)' : `${gopaySimResult.managementCost} Kč`}
+                                                </strong>
+                                            </div>
+                                        </div>
+
+                                        {gopaySimResult.monthlySavingsWithBetterRate > 100 && (
+                                            <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[11px] text-emerald-100 leading-relaxed">
+                                                <strong>💡 Tip k vyjednávání na rok 2027:</strong> Při tarifu kolem <strong>0,95 % + 0 Kč</strong> by vás stejný obrat vyšel jen na <strong>{gopaySimResult.startRateCost.toLocaleString()} Kč/měsíc</strong> — úspora <strong>{gopaySimResult.monthlySavingsWithBetterRate.toLocaleString()} Kč měsíčně</strong>!
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Vysvětlivka k hranici 50 000 Kč a říjnovým 365 Kč */}
+                                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 text-xs text-amber-950 space-y-1.5 leading-relaxed">
+                                    <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                                        Jak funguje hranice 50 000 Kč a proč za říjen strhli 365 Kč:
+                                    </div>
+                                    <p>
+                                        • <strong>Překročení 50 000 Kč není žádná pokuta:</strong> Naopak — při měsíčním obratu <strong>nad 50 000 Kč</strong> GoPay <strong>odpouští poplatek za vedení a správu (190 Kč / 80 Kč → 0 Kč)</strong>.
+                                    </p>
+                                    <p>
+                                        • <strong>Říjnových 365 Kč:</strong> V rámci bezplatné akce máte zdarma prvních <strong>50 000 Kč</strong> obratu měsíčně. V říjnu proteklo bránou <strong>126 plateb za 85 825 Kč</strong> — zpoplatnila se tedy pouze část nad limit (<strong>35 825 Kč</strong>) běžným procentem (~1 %), což přesně odpovídá zhruba <strong>365 Kč</strong>.
+                                    </p>
                                 </div>
                             </div>
 
