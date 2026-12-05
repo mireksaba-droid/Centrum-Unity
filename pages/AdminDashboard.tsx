@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Booking, Practitioner, Service, Role, GroupEvent, EventRegistration, ReferralStats, PractitionerBIMetrics, MonthlyBIReport } from '../types';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, Legend } from 'recharts';
-import { Users, Calendar, DollarSign, TrendingUp, Search, MoreHorizontal, Settings, ShieldAlert, Edit, Trash2, CheckCircle, XCircle, Clock, Filter, Eye, EyeOff, Activity, Layers, Bed, BoxSelect, AlertTriangle, Trophy, LogOut, Plus, X, Save, Lock, Megaphone, Link, ChevronDown, ChevronUp, ChevronRight, RefreshCw, Loader2, Smartphone, BarChart3, Globe, ArrowRight, ShieldCheck, Check, Scissors, Download, FileSpreadsheet, ArrowUpDown, Percent, Calculator, CreditCard } from 'lucide-react';
+import { Users, Calendar, DollarSign, TrendingUp, Search, MoreHorizontal, Settings, ShieldAlert, Edit, Trash2, CheckCircle, XCircle, Clock, Filter, Eye, EyeOff, Activity, Layers, Bed, BoxSelect, AlertTriangle, Trophy, LogOut, Plus, X, Save, Lock, Megaphone, Link, ChevronDown, ChevronUp, ChevronRight, RefreshCw, Loader2, Smartphone, BarChart3, Globe, ArrowRight, ShieldCheck, Check, Scissors, Download, FileSpreadsheet, ArrowUpDown, Percent, Calculator, CreditCard, FileText, Printer } from 'lucide-react';
 import Button from '../components/Button';
 import StudioSchedule from './StudioSchedule';
 import RescheduleModal from '../components/RescheduleModal';
@@ -15,6 +15,7 @@ import { isDemoMode } from '../services/firebase';
 import { generatePaymentRequestEmail } from '../utils/emailTemplates';
 import { isPreviewEnvironment } from '../utils/env';
 import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
+import { SUPPLIER_INFO, AccountingReceiptEntry, buildAccountingReceiptLedger, formatCzechMonthLabel, getCzechMonthKey } from '../utils/receipts';
 
 // Testovací / ignorovaná jména – nezobrazují se ve statistikách, aktivitě ani seznamu objednávek.
 // Normalizace = malá písmena + odstranění diakritiky + sjednocení mezer, ať to chytne i "MIREK SABA", "Mírek  Sába" apod.
@@ -72,7 +73,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onLogout
 }) => {
     const { addToast } = useToast();
-    const [activeTab, setActiveTab] = useState<'calendar' | 'analytics' | 'reschedules' | 'cancellations' | 'schedule' | 'team' | 'events'>('calendar');
+    const [activeTab, setActiveTab] = useState<'calendar' | 'analytics' | 'reschedules' | 'cancellations' | 'receipts' | 'schedule' | 'team' | 'events'>('calendar');
     const [searchQuery, setSearchQuery] = useState('');
     const [scheduleFilter, setScheduleFilter] = useState<'all' | 'today' | 'upcoming'>('all');
     const [masterCalUrl, setMasterCalUrl] = useState<string>('');
@@ -146,6 +147,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const toggleStornoAuditRow = (id: string) => {
         setExpandedStornoAuditRows(prev => ({ ...prev, [id]: !prev[id] }));
     };
+
+    // Účetní doklady (EET / měsíční export pro účetní)
+    const [receiptMonth, setReceiptMonth] = useState<string>('current');
+    const [receiptCategoryFilter, setReceiptCategoryFilter] = useState<'all' | 'income' | 'booking' | 'extension' | 'event' | 'refunds'>('all');
+    const [receiptMethodFilter, setReceiptMethodFilter] = useState<'all' | 'gopay' | 'other'>('all');
+    const [receiptSearch, setReceiptSearch] = useState<string>('');
+    const [previewReceipt, setPreviewReceipt] = useState<AccountingReceiptEntry | null>(null);
 
     const loadReferrals = async () => {
         setLoadingReferrals(true);
@@ -2007,6 +2015,246 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         addToast('success', 'Export hotov', `Audit storna (${stornoAuditData.selectedMonthLabel}) byl stažen do CSV.`);
     };
 
+    // === ÚČETNÍ DOKLADY PRO ÚČETNÍ (CU-... / OD-...) ===
+    const allAccountingEntries = useMemo(() => {
+        return buildAccountingReceiptLedger({
+            bookings: allBookings,
+            eventRegistrations,
+            groupEvents,
+            isIgnoredName,
+        });
+    }, [allBookings, eventRegistrations, groupEvents]);
+
+    const accountingLedgerData = useMemo(() => {
+        const currentMonthKey = getCzechMonthKey(new Date().toISOString());
+        const monthSet = new Set<string>();
+        allAccountingEntries.forEach(entry => {
+            if (/^\d{4}-\d{2}$/.test(entry.monthKey)) {
+                monthSet.add(entry.monthKey);
+            }
+        });
+        monthSet.add(currentMonthKey);
+
+        const sortedMonths = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+        const monthOptions = sortedMonths.map(key => ({
+            key,
+            label: formatCzechMonthLabel(key),
+            isCurrent: key === currentMonthKey,
+        }));
+
+        let resolvedMonthKey = receiptMonth;
+        if (receiptMonth === 'current') {
+            const currentHasEntries = allAccountingEntries.some(e => e.monthKey === currentMonthKey);
+            if (currentHasEntries) {
+                resolvedMonthKey = currentMonthKey;
+            } else {
+                const latestWithEntries = sortedMonths.find(m => allAccountingEntries.some(e => e.monthKey === m));
+                resolvedMonthKey = latestWithEntries || currentMonthKey;
+            }
+        }
+
+        const selectedMonthLabel = resolvedMonthKey === 'all'
+            ? 'Celé období (Vše)'
+            : formatCzechMonthLabel(resolvedMonthKey);
+
+        const monthEntries = resolvedMonthKey === 'all'
+            ? allAccountingEntries
+            : allAccountingEntries.filter(e => e.monthKey === resolvedMonthKey);
+
+        let filtered = monthEntries;
+        if (receiptCategoryFilter === 'income') {
+            filtered = filtered.filter(e => !e.isRefund);
+        } else if (receiptCategoryFilter === 'booking') {
+            filtered = filtered.filter(e => e.category === 'booking');
+        } else if (receiptCategoryFilter === 'extension') {
+            filtered = filtered.filter(e => e.category === 'extension');
+        } else if (receiptCategoryFilter === 'event') {
+            filtered = filtered.filter(e => e.category === 'event');
+        } else if (receiptCategoryFilter === 'refunds') {
+            filtered = filtered.filter(e => e.isRefund);
+        }
+
+        if (receiptMethodFilter === 'gopay') {
+            filtered = filtered.filter(e => e.paymentMethodLabel.includes('GoPay') || !!e.paymentId);
+        } else if (receiptMethodFilter === 'other') {
+            filtered = filtered.filter(e => !e.paymentMethodLabel.includes('GoPay') && !e.paymentId);
+        }
+
+        if (receiptSearch.trim()) {
+            const q = normalizeName(receiptSearch);
+            filtered = filtered.filter(e =>
+                normalizeName(e.receiptNumber).includes(q) ||
+                normalizeName(e.payerName).includes(q) ||
+                normalizeName(e.payerEmail).includes(q) ||
+                normalizeName(e.subjectDescription).includes(q) ||
+                normalizeName(e.paymentId).includes(q) ||
+                normalizeName(e.issuedDateTimeCz).includes(q) ||
+                normalizeName(e.serviceDateCz).includes(q)
+            );
+        }
+
+        let incomeCount = 0;
+        let incomeTotal = 0;
+        let refundCount = 0;
+        let refundTotal = 0;
+        let gopayNetTotal = 0;
+        let otherNetTotal = 0;
+        let bookingCount = 0;
+        let extensionCount = 0;
+        let eventCount = 0;
+
+        monthEntries.forEach(e => {
+            if (e.isRefund) {
+                refundCount += 1;
+                refundTotal += Math.abs(e.amountCzk);
+            } else {
+                incomeCount += 1;
+                incomeTotal += e.amountCzk;
+            }
+            if (e.category === 'booking') bookingCount += 1;
+            if (e.category === 'extension') extensionCount += 1;
+            if (e.category === 'event') eventCount += 1;
+
+            if (e.paymentMethodLabel.includes('GoPay') || !!e.paymentId) {
+                gopayNetTotal += e.amountCzk;
+            } else {
+                otherNetTotal += e.amountCzk;
+            }
+        });
+
+        const netTotal = incomeTotal - refundTotal;
+        const filteredIncomeTotal = filtered.filter(e => !e.isRefund).reduce((acc, e) => acc + e.amountCzk, 0);
+        const filteredRefundTotal = filtered.filter(e => e.isRefund).reduce((acc, e) => acc + Math.abs(e.amountCzk), 0);
+        const filteredNetTotal = filteredIncomeTotal - filteredRefundTotal;
+
+        return {
+            monthOptions,
+            resolvedMonthKey,
+            selectedMonthLabel,
+            monthEntries,
+            filteredEntries: filtered,
+            incomeCount,
+            incomeTotal,
+            refundCount,
+            refundTotal,
+            netTotal,
+            gopayNetTotal,
+            otherNetTotal,
+            bookingCount,
+            extensionCount,
+            eventCount,
+            filteredIncomeTotal,
+            filteredRefundTotal,
+            filteredNetTotal,
+        };
+    }, [allAccountingEntries, receiptMonth, receiptCategoryFilter, receiptMethodFilter, receiptSearch]);
+
+    const handleExportReceiptsCSV = () => {
+        const list = accountingLedgerData.filteredEntries;
+        if (list.length === 0) {
+            addToast('info', 'Žádné doklady', 'Pro zvolený filtr nejsou k dispozici žádné účetní doklady k exportu.');
+            return;
+        }
+        const delimiter = ';';
+        const esc = (v: string | number | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+        const headers = [
+            'Číslo dokladu',
+            'Typ dokladu',
+            'Kategorie',
+            'Datum a čas úhrady / vystavení',
+            'Datum lekce / akce',
+            'Odběratel (plátce)',
+            'E-mail plátce',
+            'Předmět plnění',
+            'Způsob úhrady',
+            'ID transakce (GoPay)',
+            'Částka (Kč)',
+            'Daňový režim',
+            'Poznámka',
+            'Interní ID',
+        ];
+
+        const rows = list.map(e => [
+            esc(e.receiptNumber),
+            esc(e.docTypeLabel),
+            esc(e.categoryLabel),
+            esc(e.issuedDateTimeCz),
+            esc(e.serviceDateCz),
+            esc(e.payerName),
+            esc(e.payerEmail),
+            esc(e.subjectDescription),
+            esc(e.paymentMethodLabel),
+            esc(e.paymentId),
+            e.amountCzk,
+            esc('Neplátce DPH'),
+            esc(e.note || ''),
+            esc(e.sourceId),
+        ]);
+
+        rows.push([]);
+        rows.push([
+            esc('SOUHRN ZA OBDOBÍ'),
+            esc(accountingLedgerData.selectedMonthLabel),
+            esc(`${SUPPLIER_INFO.name} (IČO ${SUPPLIER_INFO.ico})`),
+            esc('Neplátce DPH'),
+            esc(''),
+            esc('Příjmy celkem'),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            accountingLedgerData.filteredIncomeTotal,
+            esc('Kč'),
+            esc(''),
+            esc(''),
+        ]);
+        rows.push([
+            esc('VRATKY / DOBROPISY CELKEM'),
+            esc(accountingLedgerData.selectedMonthLabel),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            -accountingLedgerData.filteredRefundTotal,
+            esc('Kč'),
+            esc(''),
+            esc(''),
+        ]);
+        rows.push([
+            esc('ČISTÝ OBRAT CELKEM'),
+            esc(accountingLedgerData.selectedMonthLabel),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            esc(''),
+            accountingLedgerData.filteredNetTotal,
+            esc('Kč'),
+            esc(''),
+            esc(''),
+        ]);
+
+        const csvContent = '\uFEFF' + [headers.join(delimiter), ...rows.map(r => r.join(delimiter))].join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `unity-doklady-ucetni-${accountingLedgerData.resolvedMonthKey}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        addToast('success', 'CSV pro účetní staženo', `Export dokladů za ${accountingLedgerData.selectedMonthLabel} (${list.length} položek) byl uložen.`);
+    };
+
     // Feed poslední aktivity: nové rezervace (dle createdAt) a zrušení (dle cancelledAt)
     // Poslední aktivita seskupená podle lektora – jeden řádek na rezervaci (ne na akci),
     // aby se admin vyznal, i když 20 lektorů nadělá spoustu rezervací a zrušení.
@@ -2423,6 +2671,17 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {stornoAuditData.totalPaidCount}
                         </span>
                     ) : null}
+                </button>
+                <button 
+                    onClick={() => setActiveTab('receipts')}
+                    className={`px-3.5 sm:px-5 py-2.5 font-medium text-xs sm:text-sm flex items-center gap-1.5 sm:gap-2 rounded-lg transition-colors whitespace-nowrap ${activeTab === 'receipts' ? 'bg-white text-indigo-700 border-b-2 border-indigo-600 shadow-sm' : 'text-stone-500 hover:text-stone-800 hover:bg-white/60'}`}
+                >
+                    <FileText className="w-4 h-4 shrink-0" /> Doklady (Účetnictví)
+                    {accountingLedgerData.monthEntries.length > 0 && (
+                        <span className="px-1.5 py-0.5 text-xs font-semibold bg-emerald-100 text-emerald-800 rounded-full">
+                            {accountingLedgerData.monthEntries.length}
+                        </span>
+                    )}
                 </button>
                 <button 
                     onClick={() => setActiveTab('schedule')}
@@ -5376,6 +5635,301 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
             )}
 
+            {/* === ACCOUNTING RECEIPTS & CSV EXPORT TAB === */}
+            {activeTab === 'receipts' && (
+                <div className="space-y-6 animate-in slide-in-from-bottom-2 fade-in">
+                    {/* Header Banner */}
+                    <div className="bg-gradient-to-r from-stone-900 via-emerald-950 to-stone-900 text-white p-6 rounded-2xl shadow-md border border-emerald-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2 mb-2">
+                                <span className="bg-emerald-400 text-stone-950 text-[11px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full shadow-xs">
+                                    Evidence tržeb &amp; účetnictví
+                                </span>
+                                <span className="text-emerald-200 text-xs">
+                                    {SUPPLIER_INFO.name} · IČO: {SUPPLIER_INFO.ico} · Neplátce DPH
+                                </span>
+                            </div>
+                            <h2 className="text-2xl font-bold font-heading flex items-center gap-2.5">
+                                <FileText className="w-6 h-6 text-emerald-400" />
+                                Měsíční přehled dokladů pro účetní
+                            </h2>
+                            <p className="text-stone-300 text-xs mt-1.5 max-w-2xl leading-relaxed">
+                                Kompletní přehled vydaných dokladů o úhradě (<span className="font-mono text-emerald-300">CU-…</span>) a opravných dokladů při vratkách (<span className="font-mono text-rose-300">OD-…</span>) za pronájmy sálu, prodloužení, skupinové akce i storna. Bezplatné interní rezervace správce (0 Kč) se do účetnictví nezahrnují.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 border-t lg:border-t-0 lg:border-l border-emerald-800/50 pt-4 lg:pt-0 lg:pl-6">
+                            <div>
+                                <div className="text-[10px] uppercase tracking-wider text-emerald-200/80 font-bold mb-1">Účetní období (měsíc úhrady)</div>
+                                <select
+                                    value={receiptMonth}
+                                    onChange={(e) => setReceiptMonth(e.target.value)}
+                                    className="bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-bold rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-400 [&>option]:text-stone-900"
+                                >
+                                    <option value="all">Celé období (Vše)</option>
+                                    {accountingLedgerData.monthOptions.map(m => (
+                                        <option key={m.key} value={m.isCurrent && receiptMonth === 'current' ? 'current' : m.key}>
+                                            {m.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="text-left sm:text-right px-3">
+                                <div className="text-2xl font-extrabold text-emerald-300 font-heading">
+                                    {accountingLedgerData.netTotal >= 0 ? '' : '−'}{Math.abs(accountingLedgerData.netTotal).toLocaleString('cs-CZ')} Kč
+                                </div>
+                                <div className="text-[11px] text-emerald-200">
+                                    Čistý obrat ({accountingLedgerData.monthEntries.length} dokladů)
+                                </div>
+                            </div>
+
+                            <button
+                                onClick={handleExportReceiptsCSV}
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-stone-950 rounded-lg text-xs font-extrabold shadow-xs transition-colors shrink-0"
+                            >
+                                <Download className="w-4 h-4" /> Stáhnout CSV pro účetní
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 4 KPI Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div
+                            onClick={() => setReceiptCategoryFilter(receiptCategoryFilter === 'income' ? 'all' : 'income')}
+                            className={`p-4 rounded-xl border shadow-xs cursor-pointer transition-all ${
+                                receiptCategoryFilter === 'income'
+                                    ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200'
+                                    : 'bg-white border-stone-200 hover:border-emerald-300'
+                            }`}
+                        >
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-emerald-700 uppercase tracking-wide flex items-center gap-1.5">
+                                    <CheckCircle className="w-3.5 h-3.5" /> Příjmy (Doklady CU)
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                    {accountingLedgerData.incomeCount}×
+                                </span>
+                            </div>
+                            <div className="text-3xl font-extrabold text-stone-900 mt-2 font-heading">
+                                +{accountingLedgerData.incomeTotal.toLocaleString('cs-CZ')} Kč
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-1">
+                                Pronájmy ({accountingLedgerData.bookingCount}) · Prodl. ({accountingLedgerData.extensionCount}) · Akce ({accountingLedgerData.eventCount})
+                            </div>
+                        </div>
+
+                        <div
+                            onClick={() => setReceiptCategoryFilter(receiptCategoryFilter === 'refunds' ? 'all' : 'refunds')}
+                            className={`p-4 rounded-xl border shadow-xs cursor-pointer transition-all ${
+                                receiptCategoryFilter === 'refunds'
+                                    ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-200'
+                                    : 'bg-white border-stone-200 hover:border-rose-300'
+                            }`}
+                        >
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-rose-700 uppercase tracking-wide flex items-center gap-1.5">
+                                    <RefreshCw className="w-3.5 h-3.5" /> Vratky (Doklady OD)
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                                    {accountingLedgerData.refundCount}×
+                                </span>
+                            </div>
+                            <div className="text-3xl font-extrabold text-rose-700 mt-2 font-heading">
+                                {accountingLedgerData.refundTotal > 0 ? `−${accountingLedgerData.refundTotal.toLocaleString('cs-CZ')} Kč` : '0 Kč'}
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-1">
+                                Opravné doklady ze storen a zkrácení
+                            </div>
+                        </div>
+
+                        <div className="p-4 rounded-xl border border-stone-200 bg-white shadow-xs">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-stone-700 uppercase tracking-wide flex items-center gap-1.5">
+                                    <DollarSign className="w-3.5 h-3.5 text-emerald-600" /> Čistý obrat za období
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
+                                    Neplátce DPH
+                                </span>
+                            </div>
+                            <div className="text-3xl font-extrabold text-stone-900 mt-2 font-heading">
+                                {accountingLedgerData.netTotal.toLocaleString('cs-CZ')} Kč
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-1">
+                                Příjmy mínus vrácené částky ({accountingLedgerData.selectedMonthLabel})
+                            </div>
+                        </div>
+
+                        <div className="p-4 rounded-xl border border-stone-200 bg-white shadow-xs">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-indigo-700 uppercase tracking-wide flex items-center gap-1.5">
+                                    <CreditCard className="w-3.5 h-3.5" /> Rozpad dle úhrady
+                                </span>
+                            </div>
+                            <div className="mt-2 space-y-1">
+                                <div className="flex items-center justify-between text-xs">
+                                    <span className="text-stone-500">GoPay (karty / Apple / GPay):</span>
+                                    <span className="font-bold text-stone-900">{accountingLedgerData.gopayNetTotal.toLocaleString('cs-CZ')} Kč</span>
+                                </div>
+                                <div className="flex items-center justify-between text-xs">
+                                    <span className="text-stone-500">Faktura / Hotově / Převod:</span>
+                                    <span className="font-bold text-stone-900">{accountingLedgerData.otherNetTotal.toLocaleString('cs-CZ')} Kč</span>
+                                </div>
+                            </div>
+                            <div className="text-[11px] text-stone-400 mt-2">
+                                Odpovídá podkladům z brány a pokladny
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Filters & Search */}
+                    <div className="bg-white rounded-xl border border-stone-200 p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {([
+                                { id: 'all', label: `Vše (${accountingLedgerData.monthEntries.length})` },
+                                { id: 'income', label: `Příjmy (${accountingLedgerData.incomeCount})` },
+                                { id: 'booking', label: `Pronájmy (${accountingLedgerData.bookingCount})` },
+                                { id: 'extension', label: `Prodloužení (${accountingLedgerData.extensionCount})` },
+                                { id: 'event', label: `Skupinové akce (${accountingLedgerData.eventCount})` },
+                                { id: 'refunds', label: `Opravné doklady (${accountingLedgerData.refundCount})` },
+                            ] as const).map(f => (
+                                <button
+                                    key={f.id}
+                                    onClick={() => setReceiptCategoryFilter(f.id)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                                        receiptCategoryFilter === f.id
+                                            ? 'bg-stone-900 text-white'
+                                            : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                                    }`}
+                                >
+                                    {f.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                            <select
+                                value={receiptMethodFilter}
+                                onChange={(e) => setReceiptMethodFilter(e.target.value as 'all' | 'gopay' | 'other')}
+                                className="px-3 py-2 border border-stone-300 rounded-lg text-xs font-medium bg-white text-stone-700 outline-none focus:ring-2 focus:ring-emerald-500"
+                            >
+                                <option value="all">Všechny způsoby úhrady</option>
+                                <option value="gopay">Pouze online GoPay</option>
+                                <option value="other">Faktura / Hotově / Banka</option>
+                            </select>
+                            <div className="relative flex-1 sm:w-64">
+                                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    value={receiptSearch}
+                                    onChange={(e) => setReceiptSearch(e.target.value)}
+                                    placeholder="Č. dokladu, plátce, GoPay ID..."
+                                    className="w-full pl-9 pr-3 py-2 border border-stone-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-emerald-500"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Ledger Table */}
+                    <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
+                        {accountingLedgerData.filteredEntries.length === 0 ? (
+                            <div className="p-12 text-center text-stone-400">
+                                <FileText className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                                <p className="text-sm font-medium text-stone-600">Pro zvolené období a filtr nebyly nalezeny žádné doklady.</p>
+                                <p className="text-xs mt-1">Zkuste vybrat jiný měsíc nebo přepnout na „Celé období (Vše)“.</p>
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="bg-stone-50 border-b border-stone-200 text-[11px] uppercase tracking-wider text-stone-500 font-bold">
+                                            <th className="py-3 px-4">Číslo dokladu</th>
+                                            <th className="py-3 px-4">Datum úhrady</th>
+                                            <th className="py-3 px-4">Kategorie</th>
+                                            <th className="py-3 px-4">Plátce (Odběratel)</th>
+                                            <th className="py-3 px-4">Předmět plnění</th>
+                                            <th className="py-3 px-4">Úhrada &amp; GoPay ID</th>
+                                            <th className="py-3 px-4 text-right">Částka</th>
+                                            <th className="py-3 px-4 text-right">Náhled</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-stone-100 text-xs">
+                                        {accountingLedgerData.filteredEntries.map(entry => (
+                                            <tr key={entry.id} className="hover:bg-stone-50/80 transition-colors">
+                                                <td className="py-3 px-4 whitespace-nowrap">
+                                                    <span className={`font-mono font-bold px-2 py-0.5 rounded border text-[11px] ${
+                                                        entry.isRefund
+                                                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                    }`}>
+                                                        {entry.receiptNumber}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4 whitespace-nowrap text-stone-700 font-medium">
+                                                    {entry.issuedDateTimeCz}
+                                                </td>
+                                                <td className="py-3 px-4 whitespace-nowrap">
+                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                                        entry.isRefund
+                                                            ? 'bg-rose-100 text-rose-800'
+                                                            : entry.category === 'event'
+                                                                ? 'bg-purple-100 text-purple-800'
+                                                                : entry.category === 'extension'
+                                                                    ? 'bg-indigo-100 text-indigo-800'
+                                                                    : 'bg-stone-100 text-stone-800'
+                                                    }`}>
+                                                        {entry.categoryLabel}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 px-4">
+                                                    <div className="font-bold text-stone-900">{entry.payerName}</div>
+                                                    {entry.payerEmail && <div className="text-[11px] text-stone-400">{entry.payerEmail}</div>}
+                                                </td>
+                                                <td className="py-3 px-4 max-w-xs">
+                                                    <div className="text-stone-800">{entry.subjectDescription}</div>
+                                                    {entry.note && <div className="text-[11px] text-stone-500 mt-0.5">{entry.note}</div>}
+                                                </td>
+                                                <td className="py-3 px-4 whitespace-nowrap">
+                                                    <div className="text-stone-700">{entry.paymentMethodLabel}</div>
+                                                    {entry.paymentId && (
+                                                        <div className="text-[11px] font-mono text-stone-400">ID: {entry.paymentId}</div>
+                                                    )}
+                                                </td>
+                                                <td className={`py-3 px-4 whitespace-nowrap text-right font-extrabold text-sm ${
+                                                    entry.isRefund ? 'text-rose-700' : 'text-emerald-700'
+                                                }`}>
+                                                    {entry.amountCzk >= 0 ? `+${entry.amountCzk.toLocaleString('cs-CZ')}` : `−${Math.abs(entry.amountCzk).toLocaleString('cs-CZ')}`} Kč
+                                                </td>
+                                                <td className="py-3 px-4 whitespace-nowrap text-right">
+                                                    <button
+                                                        onClick={() => setPreviewReceipt(entry)}
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold transition-colors"
+                                                        title="Zobrazit detail dokladu"
+                                                    >
+                                                        <Eye className="w-3.5 h-3.5" /> Doklad
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                    <tfoot>
+                                        <tr className="bg-stone-900 text-white text-xs font-bold">
+                                            <td colSpan={6} className="py-3.5 px-4">
+                                                Souhrn zobrazených položek ({accountingLedgerData.filteredEntries.length}×) · Příjmy: +{accountingLedgerData.filteredIncomeTotal.toLocaleString('cs-CZ')} Kč · Vratky: −{accountingLedgerData.filteredRefundTotal.toLocaleString('cs-CZ')} Kč
+                                            </td>
+                                            <td className="py-3.5 px-4 text-right text-sm font-extrabold text-emerald-300 whitespace-nowrap">
+                                                {accountingLedgerData.filteredNetTotal.toLocaleString('cs-CZ')} Kč
+                                            </td>
+                                            <td className="py-3.5 px-4"></td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
             {/* === SCHEDULE TAB === */}
             {activeTab === 'schedule' && (
                 <div className="bg-white rounded-xl shadow-sm border border-stone-200 overflow-hidden animate-in slide-in-from-bottom-2 fade-in">
@@ -6412,6 +6966,108 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </Button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Náhledu účetního dokladu */}
+            {previewReceipt && (
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in">
+                    <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden border border-stone-200">
+                        <div className={`px-6 py-4 border-b flex items-center justify-between ${
+                            previewReceipt.isRefund ? 'bg-rose-50 border-rose-200' : 'bg-stone-50 border-stone-200'
+                        }`}>
+                            <div>
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                                    {previewReceipt.docTypeLabel}
+                                </div>
+                                <div className={`text-base font-extrabold font-mono ${
+                                    previewReceipt.isRefund ? 'text-rose-800' : 'text-emerald-800'
+                                }`}>
+                                    Č. dokladu: {previewReceipt.receiptNumber}
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setPreviewReceipt(null)}
+                                className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg hover:bg-white/80"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="p-6 space-y-3 text-sm">
+                            <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                <span className="text-stone-500">Dodavatel</span>
+                                <div className="text-right">
+                                    <div className="font-bold text-stone-900">{SUPPLIER_INFO.name}</div>
+                                    <div className="text-xs text-stone-500">IČO: {SUPPLIER_INFO.ico} · Neplátce DPH</div>
+                                    <div className="text-xs text-stone-500">{SUPPLIER_INFO.address}</div>
+                                </div>
+                            </div>
+
+                            <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                <span className="text-stone-500">Odběratel (plátce)</span>
+                                <div className="text-right">
+                                    <div className="font-bold text-stone-900">{previewReceipt.payerName}</div>
+                                    {previewReceipt.payerEmail && <div className="text-xs text-stone-500">{previewReceipt.payerEmail}</div>}
+                                </div>
+                            </div>
+
+                            <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                <span className="text-stone-500">Datum a čas úhrady</span>
+                                <span className="font-semibold text-stone-900">{previewReceipt.issuedDateTimeCz}</span>
+                            </div>
+
+                            <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                <span className="text-stone-500">Předmět plnění</span>
+                                <span className="font-semibold text-stone-900 text-right max-w-xs">{previewReceipt.subjectDescription}</span>
+                            </div>
+
+                            <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                <span className="text-stone-500">Způsob úhrady</span>
+                                <span className="font-semibold text-stone-900 text-right">{previewReceipt.paymentMethodLabel}</span>
+                            </div>
+
+                            {previewReceipt.paymentId && (
+                                <div className="flex justify-between gap-4 py-2 border-b border-stone-100">
+                                    <span className="text-stone-500">ID transakce (GoPay)</span>
+                                    <span className="font-mono font-semibold text-stone-900">{previewReceipt.paymentId}</span>
+                                </div>
+                            )}
+
+                            <div className="flex justify-between items-center pt-2">
+                                <span className="text-base font-extrabold text-stone-900">
+                                    {previewReceipt.isRefund ? 'Celkem vráceno' : 'Celkem uhrazeno'}
+                                </span>
+                                <span className={`text-2xl font-extrabold ${
+                                    previewReceipt.isRefund ? 'text-rose-700' : 'text-emerald-700'
+                                }`}>
+                                    {previewReceipt.amountCzk >= 0 ? `${previewReceipt.amountCzk.toLocaleString('cs-CZ')}` : `−${Math.abs(previewReceipt.amountCzk).toLocaleString('cs-CZ')}`} Kč
+                                </span>
+                            </div>
+
+                            <div className="pt-3 border-t border-dashed border-stone-200 text-[11px] text-stone-500 leading-relaxed">
+                                Doklad byl automaticky vygenerován rezervačním systémem Centrum Unity ({SUPPLIER_INFO.web}). Nejsem plátce DPH, uvedená částka je konečná.
+                            </div>
+                        </div>
+
+                        <div className="px-6 py-4 bg-stone-50 border-t border-stone-200 flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                onClick={() => window.print()}
+                                className="inline-flex items-center gap-1.5 text-xs"
+                            >
+                                <Printer className="w-3.5 h-3.5" /> Tisknout / PDF
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => setPreviewReceipt(null)}
+                                className="bg-stone-900 hover:bg-stone-800 text-white text-xs"
+                            >
+                                Zavřít
+                            </Button>
+                        </div>
                     </div>
                 </div>
             )}

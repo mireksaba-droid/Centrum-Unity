@@ -2308,6 +2308,7 @@ async function startServer() {
             status: "paid",
             extensionPaymentId: String(id),
             extensionReceiptNumber: extReceiptNo,
+            extensionAmount: Math.round(Number(paymentStatus.amount || 0) / 100),
             pendingExtension: deleteField(),
             extendedAt: extPaidAtIso,
             updatedAt: extPaidAtIso

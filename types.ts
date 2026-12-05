@@ -91,6 +91,7 @@ export interface Booking {
   reminderSentAt?: string; // Kdy byla odeslána připomínka platby (aby se poslala jen jednou)
   extendedAt?: string; // Kdy byla rezervace prodloužena
   extensionPaymentId?: string; // ID platby doplatku v GoPay
+  extensionAmount?: number; // Výše uhrazeného doplatku za prodloužení v Kč
   shortenedAt?: string; // Kdy byla rezervace zkrácena administrátorkou (Eva)
   shortenedBy?: 'admin'; // Kdo zkrácení provedl
   shortenedByName?: string; // Jméno osoby, která zkrácení provedla ('Eva (Administrátor)')
@@ -154,6 +155,8 @@ export interface EventRegistration {
   clientPhone?: string;
   paymentStatus: 'paid' | 'unpaid' | 'awaiting_payment' | 'cancelled';
   registeredAt: string;
+  paidAt?: string;
+  manualPayment?: boolean;
   paymentId?: string;
   receiptNumber?: string;
   paymentUrl?: string;

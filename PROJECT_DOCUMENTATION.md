@@ -200,6 +200,7 @@ Všechny e-maily mají jednotnou značkovou hlavičku s logem (`LOGO_URL = https
 - Každá uhrazená položka s cenou **> 0 Kč** (rezervace sálu, prodloužení rezervace, registrace na skupinovou akci online i ručně označená jako zaplacená) automaticky vkládá do potvrzovacího e-mailu blok **Doklad o úhradě (účetní doklad)** s číslem `CU-YYYY-<paymentId>`, údaji dodavatele (*Eva Kadlecová – Centrum Unity, IČO: 73750565, Neplátce DPH*), odběratelem, českým časem úhrady (`Europe/Prague`), ID transakce GoPay a konečnou částkou.
 - Bezplatné interní rezervace správkyně (`0 Kč`) doklad negenerují.
 - Administrátorce Evě automaticky chodí samostatná účetní kopie e-mailem se štítkem `[Doklad CU-...] +XXX Kč` při každé přijaté platbě a `[Opravný doklad OD-...] -XXX Kč` při každé vratce (`/api/refund`, `/api/guest-cancel`, `/api/shorten-booking`).
+- **Měsíční přehled a export pro účetní v Administraci (Záložka „Doklady (Účetnictví)“):** V `AdminDashboard.tsx` je dostupný měsíční registr všech vydaných dokladů (`CU-...`) a opravných dokladů (`OD-...`) s výběrem měsíce, rozpisem příjmů, vratek a čistého obratu (GoPay vs. faktura/hotově), náhledem/tiskem jednotlivého dokladu a tlačítkem **„Stáhnout CSV pro účetní“** (`UTF-8 BOM`, `;`).
 
 ### Notifikace pro administrátorku Evu (`kadlecova-eva@seznam.cz`)
 Notifikace o skupinových akcích a kopie účetních dokladů jsou odesílány na e-mail administrátorky (určeno prioritou: `ADMIN_NOTIFICATION_EMAIL` z `.env` → e-mail v profilu `admin` z Firestore → výchozí `kadlecova-eva@seznam.cz`):
@@ -319,7 +320,7 @@ Cílem je kontejnerové prostředí (např. Google Cloud Run):
 - **Automatická testovací sada (`npm test`):**
   - Implementováno v `scripts/test_cancellation_and_reschedule.ts`.
   - Spouští se příkazem `npm test`.
-  - Obsahuje **29 automatických unit a integračních testů**:
+  - Obsahuje **30 automatických unit a integračních testů**:
     1. *Storno pásma, přechodné pravidlo a admin výjimka:* Testování chování před 1. 11. 2026 (> 24 h = 100 % refund), od 1. 11. 2026 (> 7 dní = 100 % refund / 0 % poplatek, 24 h – 7 dní = 50 % refund / 50 % poplatek, < 24 h = 0 % refund / 100 % poplatek) i 100% vrácení při zrušení administrátorkou Evou bez ohledu na čas.
     2. *Garance 1× bezplatného přesunu:* Povolení 1. přesunu lektorem (`rescheduleCount = 0`), uzamčení dalších samoobslužných přesunů (`rescheduleCount = 1`) a neomezené právo administrátorky Evy.
     3. *Kolizní ochrana při přesunu:* Detekce kolizí s obsazeným slotem, dodržení 60minutové hygienické pauzy při střídání lektorů a povolení přesunu na bezpečný slot.

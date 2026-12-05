@@ -2,8 +2,8 @@ import assert from 'node:assert';
 import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
 import { checkBookingCollision, calculateRentalPrice } from '../utils/scheduler';
 import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail, generateExtensionConfirmationEmail, generateAdminPaymentReceiptEmail, generateEventRegistrationConfirmationEmail } from '../utils/emailTemplates';
-import { formatReceiptNumber, formatRefundReceiptNumber } from '../utils/receipts';
-import { Booking } from '../types';
+import { formatReceiptNumber, formatRefundReceiptNumber, buildAccountingReceiptLedger } from '../utils/receipts';
+import { Booking, EventRegistration, GroupEvent } from '../types';
 
 console.log('🧪 SPUŠTĚNÍ AUTOMATICKÝCH TESTŮ STORNO PODMÍNEK A 1× PŘESUNU...\n');
 
@@ -521,6 +521,150 @@ runTest('Kopie dokladu a opravného dokladu pro administrátorku Evu obsahují s
   );
   assert.ok(eventRegHtml.includes('CU-2026-3777666555'), 'Potvrzení skupinové akce musí obsahovat číslo dokladu.');
   assert.ok(eventRegHtml.includes('650 Kč'), 'Potvrzení skupinové akce musí obsahovat částku 650 Kč.');
+});
+
+runTest('Měsíční účetní kniha dokladů přesně páruje příjmy, prodloužení, zkrácení, vratky i akce a vynechává 0 Kč / neuhrazené', () => {
+  const bookings: Booking[] = [
+    // 1) Běžná zaplacená rezervace (350 Kč) + doplatek za prodloužení (175 Kč)
+    {
+      id: '1_2026-11-10_10:00',
+      bookedByUserId: 'filip',
+      bookedByName: 'Filip',
+      room: 1,
+      date: '2026-11-10',
+      time: '10:00',
+      durationMinutes: 90,
+      price: 525,
+      status: 'paid',
+      paymentMethod: 'online',
+      paymentId: '3001',
+      receiptNumber: 'CU-2026-3001',
+      paidAt: '2026-11-05T10:00:00Z',
+      createdAt: '2026-11-05T09:55:00Z',
+      extendedAt: '2026-11-10T10:30:00Z',
+      extensionPaymentId: '3002',
+      extensionReceiptNumber: 'CU-2026-3002',
+      extensionAmount: 175
+    },
+    // 2) Zkrácená rezervace (původně 700 Kč -> zkráceno na 350 Kč, vratka -350 Kč)
+    {
+      id: '2_2026-11-12_14:00',
+      bookedByUserId: 'jana_p',
+      bookedByName: 'Jana P.',
+      room: 2,
+      date: '2026-11-12',
+      time: '14:00',
+      durationMinutes: 60,
+      originalDurationMinutes: 120,
+      originalPrice: 700,
+      price: 350,
+      status: 'paid',
+      paymentMethod: 'online',
+      paymentId: '3003',
+      paidAt: '2026-11-06T09:00:00Z',
+      createdAt: '2026-11-06T08:55:00Z',
+      shortenedAt: '2026-11-11T12:00:00Z',
+      shortenRefundAmount: 350
+    },
+    // 3) Storno s 50% vratkou (350 Kč uhrazeno -> -175 Kč vráceno)
+    {
+      id: '1_2026-11-15_16:00',
+      bookedByUserId: 'guest',
+      bookedByName: 'Host / Externista',
+      clientName: 'Karel',
+      room: 1,
+      date: '2026-11-15',
+      time: '16:00',
+      durationMinutes: 60,
+      price: 350,
+      status: 'cancelled',
+      paymentMethod: 'online',
+      paymentId: '3004',
+      paidAt: '2026-11-08T10:00:00Z',
+      createdAt: '2026-11-08T09:55:00Z',
+      cancelledAt: '2026-11-13T10:00:00Z',
+      refundAmount: 175,
+      cancellationFee: 175
+    },
+    // 4) Expirovaná neuhrazená rezervace (nesmí mít doklad!)
+    {
+      id: '1_2026-11-16_10:00',
+      bookedByUserId: 'filip',
+      bookedByName: 'Filip',
+      room: 1,
+      date: '2026-11-16',
+      time: '10:00',
+      durationMinutes: 60,
+      price: 350,
+      status: 'cancelled',
+      cancellationReason: 'payment_expired',
+      paymentMethod: 'online',
+      createdAt: '2026-11-09T10:00:00Z',
+      cancelledAt: '2026-11-09T10:15:00Z'
+    },
+    // 5) Interní rezervace Evy za 0 Kč (nesmí mít doklad!)
+    {
+      id: '2_2026-11-17_10:00',
+      bookedByUserId: 'admin',
+      bookedByName: 'Eva',
+      room: 2,
+      date: '2026-11-17',
+      time: '10:00',
+      durationMinutes: 60,
+      price: 0,
+      status: 'paid',
+      paymentMethod: 'invoice',
+      createdAt: '2026-11-09T11:00:00Z'
+    }
+  ];
+
+  const groupEvents: GroupEvent[] = [
+    {
+      id: 'ev-1',
+      title: 'Kakaová ceremonie',
+      practitionerId: 'admin',
+      date: '2026-11-20',
+      startTime: '18:00',
+      endTime: '20:00',
+      capacity: 15,
+      price: 600,
+      room: 2,
+      createdAt: '2026-11-01T10:00:00Z'
+    }
+  ];
+
+  const eventRegistrations: EventRegistration[] = [
+    {
+      id: 'reg-paid',
+      eventId: 'ev-1',
+      clientName: 'Lucie',
+      clientEmail: 'lucie@example.cz',
+      paymentStatus: 'paid',
+      registeredAt: '2026-11-10T12:00:00Z',
+      paidAt: '2026-11-10T12:05:00Z',
+      paymentId: '3005',
+      receiptNumber: 'CU-2026-3005'
+    },
+    {
+      id: 'reg-unpaid',
+      eventId: 'ev-1',
+      clientName: 'Neplatič',
+      clientEmail: 'ne@example.cz',
+      paymentStatus: 'cancelled',
+      registeredAt: '2026-11-10T12:00:00Z'
+    }
+  ];
+
+  const ledger = buildAccountingReceiptLedger({ bookings, eventRegistrations, groupEvents });
+
+  // Očekáváme: 3001 (+350), 3002 (+175), 3003 (+700), OD-3003 (-350), 3004 (+350), OD-3004 (-175), 3005 (+600) => 7 položek
+  assert.strictEqual(ledger.length, 7, 'Musí obsahovat přesně 7 reálných účetních položek.');
+  const netSum = ledger.reduce((acc, e) => acc + e.amountCzk, 0);
+  // 525 + 350 (po zkrácení) + 175 (storno poplatek) + 600 (akce) = 1650 Kč
+  assert.strictEqual(netSum, 1650, 'Čistý účetní součet (příjmy mínus vratky) musí přesně sedět na 1 650 Kč.');
+  assert.ok(ledger.some(e => e.receiptNumber === 'CU-2026-3002' && e.amountCzk === 175));
+  assert.ok(ledger.some(e => e.receiptNumber === 'OD-2026-3003' && e.amountCzk === -350));
+  assert.ok(ledger.some(e => e.receiptNumber === 'OD-2026-3004' && e.amountCzk === -175));
 });
 
 // ==========================================
