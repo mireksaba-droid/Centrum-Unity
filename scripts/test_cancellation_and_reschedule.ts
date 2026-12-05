@@ -1,7 +1,8 @@
 import assert from 'node:assert';
 import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
 import { checkBookingCollision, calculateRentalPrice } from '../utils/scheduler';
-import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail } from '../utils/emailTemplates';
+import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail, generateExtensionConfirmationEmail, generateAdminPaymentReceiptEmail, generateEventRegistrationConfirmationEmail } from '../utils/emailTemplates';
+import { formatReceiptNumber, formatRefundReceiptNumber } from '../utils/receipts';
 import { Booking } from '../types';
 
 console.log('🧪 SPUŠTĚNÍ AUTOMATICKÝCH TESTŮ STORNO PODMÍNEK A 1× PŘESUNU...\n');
@@ -419,6 +420,107 @@ runTest('Šablona e-mailu pro zkrácení rezervace obsahuje vrácenou částku a
   assert.ok(html.includes('Vráceno na kartu'), 'Musí obsahovat řádek Vráceno na kartu.');
   assert.ok(html.includes('0 Kč (zrušení/úprava správcem)'), 'Storno poplatek musí být 0 Kč.');
   assert.ok(html.includes('Úprava rozvrhu studia.'), 'Musí obsahovat uvedený důvod.');
+});
+
+// ==========================================
+// 6. TESTY ÚČETNÍCH DOKLADŮ DO E-MAILU (EET / ÚČETNICTVÍ)
+// ==========================================
+console.log('\n--- 6. Testy účetních dokladů a opravných dokladů ---');
+
+runTest('Číslování dokladů generuje deterministické CU-YYYY-paymentId a OD-YYYY-paymentId', () => {
+  const receiptNo = formatReceiptNumber({ paymentId: '3123456789', dateIso: '2026-11-15T10:30:00Z' });
+  const creditNoteNo = formatRefundReceiptNumber({ paymentId: '3123456789', dateIso: '2026-11-15T12:00:00Z' });
+
+  assert.strictEqual(receiptNo, 'CU-2026-3123456789');
+  assert.strictEqual(creditNoteNo, 'OD-2026-3123456789');
+});
+
+runTest('Potvrzovací e-mail zaplacené rezervace (> 0 Kč) obsahuje účetní doklad s údaji dodavatele a GoPay ID', () => {
+  const booking: Partial<Booking> = {
+    id: '2_2026-11-20_17:00',
+    bookedByUserId: 'filip',
+    bookedByName: 'Filip',
+    date: '2026-11-20',
+    time: '17:00',
+    room: 2,
+    durationMinutes: 90,
+    price: 525,
+    paymentId: '3999888777',
+    paidAt: '2026-11-10T09:15:00Z',
+    receiptNumber: 'CU-2026-3999888777'
+  };
+
+  const html = generateConfirmationEmail(booking, true);
+  assert.ok(html.includes('Doklad o úhradě'), 'Musí obsahovat nadpis dokladu.');
+  assert.ok(html.includes('CU-2026-3999888777'), 'Musí obsahovat číslo dokladu.');
+  assert.ok(html.includes('Eva Kadlecová – Centrum Unity'), 'Musí obsahovat jméno provozovatele.');
+  assert.ok(html.includes('73750565'), 'Musí obsahovat IČO studia.');
+  assert.ok(html.includes('Neplátce DPH'), 'Musí obsahovat označení Neplátce DPH.');
+  assert.ok(html.includes('Nejsem plátce DPH'), 'Musí obsahovat informaci Nejsem plátce DPH.');
+  assert.ok(html.includes('3999888777'), 'Musí obsahovat ID transakce GoPay.');
+});
+
+runTest('Bezplatná rezervace správce (0 Kč) negeneruje účetní doklad', () => {
+  const booking: Partial<Booking> = {
+    id: '1_2026-11-20_10:00',
+    bookedByUserId: 'admin',
+    bookedByName: 'Eva',
+    date: '2026-11-20',
+    time: '10:00',
+    room: 1,
+    durationMinutes: 60,
+    price: 0
+  };
+
+  const html = generateConfirmationEmail(booking, true);
+  assert.ok(!html.includes('Doklad o úhradě'), 'Pro 0 Kč interní rezervaci nesmí být vystaven účetní doklad.');
+  assert.ok(!html.includes('Č. dokladu:'), 'Pro 0 Kč interní rezervaci nesmí být číslo dokladu.');
+});
+
+runTest('Kopie dokladu a opravného dokladu pro administrátorku Evu obsahují správné částky i štítky', () => {
+  const booking: Partial<Booking> = {
+    id: '1_2026-11-22_14:00',
+    bookedByUserId: 'guest',
+    bookedByName: 'Host / Externista',
+    clientName: 'Jan Novák',
+    clientEmail: 'jan@example.cz',
+    date: '2026-11-22',
+    time: '14:00',
+    room: 1,
+    durationMinutes: 60,
+    price: 350,
+    paymentId: '3555444333',
+    paidAt: '2026-11-12T11:00:00Z'
+  };
+
+  const extHtml = generateExtensionConfirmationEmail({ ...booking, durationMinutes: 90, price: 525 }, 30, 175, {
+    receiptNumber: 'CU-2026-3555444999',
+    paymentId: '3555444999',
+    paidAt: '2026-11-22T14:15:00Z'
+  });
+  assert.ok(extHtml.includes('CU-2026-3555444999'), 'Prodloužení musí obsahovat číslo doplatkového dokladu.');
+  assert.ok(extHtml.includes('175'), 'Prodloužení musí obsahovat doplatek 175 Kč.');
+
+  const refundHtml = generateAdminPaymentReceiptEmail({
+    type: 'refund',
+    booking,
+    amountCzk: 175,
+    receiptNumber: 'OD-2026-3555444333',
+    paymentId: '3555444333',
+    reason: 'Storno poplatek 50 % (vráceno 50 %)',
+    isManualRefund: false
+  });
+  assert.ok(refundHtml.includes('OD-2026-3555444333'), 'Opravný doklad musí obsahovat číslo OD-YYYY-ID.');
+  assert.ok(refundHtml.includes('−175 Kč'), 'Opravný doklad musí obsahovat zápornou vrácenou částku.');
+  assert.ok(refundHtml.includes('73750565'), 'Opravný doklad musí obsahovat IČO studia.');
+
+  const eventRegHtml = generateEventRegistrationConfirmationEmail(
+    { id: 'reg-1', clientName: 'Petra', clientEmail: 'petra@example.cz', paymentId: '3777666555', paidAt: '2026-11-12T11:00:00Z' },
+    { title: 'Zvuková lázeň', date: '2026-11-25', startTime: '18:00', endTime: '20:00', price: 650, practitionerId: 'admin' },
+    true
+  );
+  assert.ok(eventRegHtml.includes('CU-2026-3777666555'), 'Potvrzení skupinové akce musí obsahovat číslo dokladu.');
+  assert.ok(eventRegHtml.includes('650 Kč'), 'Potvrzení skupinové akce musí obsahovat částku 650 Kč.');
 });
 
 // ==========================================

@@ -46,7 +46,8 @@
 │   ├── scheduler.ts      # Kolize rezervací, buffery na úklid, výpočet ceny
 │   ├── cancellationPolicy.ts # 3-pásmová storno politika (od 1. 11. 2026) a výpočet refundace
 │   ├── dateUtils.ts      # Práce s lokálním datem/časem
-│   ├── emailTemplates.ts # HTML šablony e-mailů (potvrzení, výzva, storno)
+│   ├── emailTemplates.ts # HTML šablony e-mailů (potvrzení, výzva, storno, doklady)
+│   ├── receipts.ts       # Generátor účetních dokladů (CU-/OD-) a formátování pro EET/účetnictví
 │   └── vocative.ts       # Skloňování jmen do 5. pádu (oslovení)
 ├── server.ts             # Express backend (API, cron, cleanup job)
 ├── server-firebase.ts    # Inicializace Firestore pro server
@@ -160,6 +161,7 @@ Administrátorský dashboard obsahuje dedikované analytické a kontrolní modul
 - `equipment`: `table` (Lehátko) | `futon` — volitelné vybavení místnosti.
 - `clientName` / `clientEmail` / `clientPhone` — kontakt na klienta (CRM).
 - `paymentId` — ID platby v GoPay (párování, refundace).
+- `receiptNumber`, `extensionReceiptNumber` — automaticky vystavená čísla účetních dokladů (`CU-YYYY-<paymentId>`) při zaplacení rezervace / doplatku prodloužení.
 - `extendedAt`, `extensionPaymentId`, `pendingExtension` — evidence a stav prodloužení rezervace a doplatku.
 - `rescheduleCount` — počet provedených přesunů (max 1 pro samoobslužný přesun lektorem).
 - `rescheduledBy` — `'practitioner' | 'admin'` (kdo změnu termínu autorizoval).
@@ -189,16 +191,22 @@ E-maily posílá backend přes `nodemailer` / `Resend` (`sendEmail()` v `server.
 - `generateEventRegistrationCancellationEmail(registration, event, reason)` — storno registrace na akci pro klienta (např. při vypršení platebního limitu).
 - `generateAdminEventRegistrationNotificationEmail(registration, event, paymentState, baseUrl)` — okamžitá notifikace pro administrátorku Evu o nové registraci či platbě na skupinovou akci.
 - `generateAdminEventCancellationNotificationEmail(registration, event, reason, baseUrl)` — notifikace pro správce o stornu registrace na skupinovou akci a uvolnění kapacity.
+- `generateAdminPaymentReceiptEmail(params)` — automatická účetní kopie dokladu (`CU-...`) nebo opravného dokladu při refundaci/zkrácení (`OD-...`) pro administrátorku Evu.
 - `generateAdminDailySummaryEmail(newBookings, cancelledBookings, periodLabel)` — denní souhrn vytvořených a zrušených rezervací.
 
 Všechny e-maily mají jednotnou značkovou hlavičku s logem (`LOGO_URL = https://rezervace.centrumunity.cz/logo.png`), přehledný tabulkový detail a patičku s kontaktem.
 
+### Účetní doklady do e-mailu (EET / účetnictví, `utils/receipts.ts`)
+- Každá uhrazená položka s cenou **> 0 Kč** (rezervace sálu, prodloužení rezervace, registrace na skupinovou akci online i ručně označená jako zaplacená) automaticky vkládá do potvrzovacího e-mailu blok **Doklad o úhradě (účetní doklad)** s číslem `CU-YYYY-<paymentId>`, údaji dodavatele (*Eva Kadlecová – Centrum Unity, IČO: 73750565, Neplátce DPH*), odběratelem, českým časem úhrady (`Europe/Prague`), ID transakce GoPay a konečnou částkou.
+- Bezplatné interní rezervace správkyně (`0 Kč`) doklad negenerují.
+- Administrátorce Evě automaticky chodí samostatná účetní kopie e-mailem se štítkem `[Doklad CU-...] +XXX Kč` při každé přijaté platbě a `[Opravný doklad OD-...] -XXX Kč` při každé vratce (`/api/refund`, `/api/guest-cancel`, `/api/shorten-booking`).
+
 ### Notifikace pro administrátorku Evu (`kadlecova-eva@seznam.cz`)
-Notifikace o skupinových akcích jsou odesílány na e-mail administrátorky (určeno prioritou: `ADMIN_NOTIFICATION_EMAIL` z `.env` → e-mail v profilu `admin` z Firestore → výchozí `kadlecova-eva@seznam.cz`):
+Notifikace o skupinových akcích a kopie účetních dokladů jsou odesílány na e-mail administrátorky (určeno prioritou: `ADMIN_NOTIFICATION_EMAIL` z `.env` → e-mail v profilu `admin` z Firestore → výchozí `kadlecova-eva@seznam.cz`):
 1. **Nová bezplatná registrace:** Odesílá se ihned při vytvoření registrace na bezplatnou akci (stav `free`).
 2. **Nová objednávka místa (placená akce):** Odesílá se ihned při vytvoření objednávky, když klient vstoupí na platební bránu (stav `awaiting_payment`).
-3. **Potvrzení o zaplacení:** Odesílá se při úspěšném uhrazení přes GoPay webhook (stav `paid`).
-4. **Storno registrace:** Odesílá se, pokud platba na bráně vyprší (po 15 minutách) nebo je registrace zrušena, včetně informace o uvolnění kapacity v sále.
+3. **Potvrzení o zaplacení + doklad:** Odesílá se při úspěšném uhrazení přes GoPay nebo ručním označení platby (včetně účetního dokladu pro pronájmy, prodloužení i skupinové akce).
+4. **Storno registrace / Opravný doklad:** Odesílá se při vypršení/stornu registrace na akci a při každém vrácení peněz přes GoPay či ruční vratku (`OD-...`).
 
 ### Testovací endpoint
 `POST /api/test-email` (jen admin) odešle ukázkový potvrzovací e-mail pro ověření SMTP. Tělo: `{ "to": "adresa" }` (nepovinné, jinak na `FROM_EMAIL`).
@@ -311,12 +319,13 @@ Cílem je kontejnerové prostředí (např. Google Cloud Run):
 - **Automatická testovací sada (`npm test`):**
   - Implementováno v `scripts/test_cancellation_and_reschedule.ts`.
   - Spouští se příkazem `npm test`.
-  - Obsahuje **25 automatických unit a integračních testů**:
+  - Obsahuje **29 automatických unit a integračních testů**:
     1. *Storno pásma, přechodné pravidlo a admin výjimka:* Testování chování před 1. 11. 2026 (> 24 h = 100 % refund), od 1. 11. 2026 (> 7 dní = 100 % refund / 0 % poplatek, 24 h – 7 dní = 50 % refund / 50 % poplatek, < 24 h = 0 % refund / 100 % poplatek) i 100% vrácení při zrušení administrátorkou Evou bez ohledu na čas.
     2. *Garance 1× bezplatného přesunu:* Povolení 1. přesunu lektorem (`rescheduleCount = 0`), uzamčení dalších samoobslužných přesunů (`rescheduleCount = 1`) a neomezené právo administrátorky Evy.
     3. *Kolizní ochrana při přesunu:* Detekce kolizí s obsazeným slotem, dodržení 60minutové hygienické pauzy při střídání lektorů a povolení přesunu na bezpečný slot.
     4. *E-mailové šablony:* Ověření textu nových storno podmínek i garance přesunu v potvrzovacím e-mailu a přesného finančního rozpisu v e-mailu o stornu i admin výjimce.
     5. *Zkracování rezervací s refundací rozdílu:* Přepočet rozdílu ceny po zkrácení délky lekce správcem a ověření e-mailu o vrácení rozdílu.
+    6. *Účetní doklady a opravné doklady:* Deterministické číslování `CU-YYYY-paymentId` / `OD-YYYY-paymentId`, přítomnost údajů dodavatele (IČO `73750565`), vynechání dokladu u `0 Kč` rezervací správce, doplatky prodloužení, skupinové akce i opravné doklady při vratkách.
 - **Manuální checklist:** přihlášení (platný/neplatný PIN), vytvoření rezervace (blokace slotu), skloňované oslovení v potvrzení, vybavení v e-mailu, test SMTP přes `/api/test-email`, storno po vypršení 24 h, audit přesunů a detekce podezřelých storen, admin rezervace zdarma, reset dat.
 
 ## 12. Analytika a oddělení Google Analytics (GA4)

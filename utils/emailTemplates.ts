@@ -2,6 +2,14 @@ import { Booking } from '../types';
 import { toVocative } from './vocative';
 import { isPreviewEnvironment } from './env';
 import { PRACTITIONERS } from '../constants';
+import {
+    ReceiptMetadata,
+    formatReceiptNumber,
+    formatRefundReceiptNumber,
+    formatCzechDate,
+    resolveBookingPayerName,
+    renderReceiptHtmlBox,
+} from './receipts';
 
 // Veřejná URL loga (v produkci se servíruje z public/logo.png)
 export const LOGO_URL = 'https://rezervace.centrumunity.cz/logo.png';
@@ -80,10 +88,15 @@ export const generatePaymentReminderEmail = (booking: Partial<Booking>, hoursLef
     `;
 };
 
-export const generateConfirmationEmail = (booking: Partial<Booking>, isPaid: boolean = false) => {
+export const generateConfirmationEmail = (
+    booking: Partial<Booking>,
+    isPaid: boolean = false,
+    receiptMeta?: Partial<ReceiptMetadata>
+) => {
     const dateParts = booking.date?.split('-') || [];
     const formattedDate = dateParts.length === 3 ? `${dateParts[2]}. ${dateParts[1]}. ${dateParts[0]}` : booking.date;
     const price = typeof booking.price === 'number' ? booking.price.toFixed(2).replace('.', ',') : booking.price;
+    const numericPrice = Number(booking.price) || 0;
     const roomLabel = booking.room === 1 ? 'M1 – Malá místnost' : 'M2 – Velká místnost';
     // E-mail je pro informování LEKTORA (nebo hosta) – oslovujeme jeho, ne klienta z poznámky.
     const greetName = booking.bookedByName || '';
@@ -100,6 +113,27 @@ export const generateConfirmationEmail = (booking: Partial<Booking>, isPaid: boo
     const equipmentLabel = booking.equipment === 'futon' ? 'Futon'
         : booking.equipment === 'table' ? 'Lehátko'
         : booking.equipment === 'none' ? 'Bez vybavení'
+        : '';
+
+    const receiptPaymentId = receiptMeta?.paymentId || booking.paymentId;
+    const receiptPaidAt = receiptMeta?.paidAt || booking.paidAt || booking.createdAt;
+    const receiptNumber = receiptMeta?.receiptNumber || booking.receiptNumber || formatReceiptNumber({
+        paymentId: receiptPaymentId,
+        fallbackId: booking.id,
+        dateIso: receiptPaidAt,
+    });
+    const showReceipt = isPaid && numericPrice > 0;
+    const receiptBlock = showReceipt
+        ? renderReceiptHtmlBox({
+            receiptNumber,
+            issuedAtIso: receiptPaidAt,
+            payerName: resolveBookingPayerName(booking),
+            payerEmail: booking.clientEmail,
+            subjectDescription: `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${booking.time}, ${booking.durationMinutes || 60} min`,
+            amountCzk: numericPrice,
+            paymentMethodLabel: receiptMeta?.paymentMethodLabel || (booking.paymentMethod === 'invoice' ? 'Faktura / Bankovní převod' : 'Online platba kartou / Apple Pay / Google Pay (GoPay)'),
+            paymentId: receiptPaymentId,
+        })
         : '';
 
     const row = (label: string, value: string | number | undefined) => `
@@ -141,6 +175,8 @@ export const generateConfirmationEmail = (booking: Partial<Booking>, isPaid: boo
               </tr>
             </table>
           </div>
+
+          ${receiptBlock}
 
           <!-- Adresa -->
           <div style="margin-bottom:24px;">
@@ -354,7 +390,12 @@ const resolveLecturerName = (event: any): string => {
     return 'Centrum Unity';
 };
 
-export const generateEventRegistrationConfirmationEmail = (registration: any, event: any, isPaid: boolean = false) => {
+export const generateEventRegistrationConfirmationEmail = (
+    registration: any,
+    event: any,
+    isPaid: boolean = false,
+    receiptMeta?: Partial<ReceiptMetadata>
+) => {
     const dateParts = event.date?.split('-') || [];
     const formattedDate = dateParts.length === 3 ? `${dateParts[2]}. ${dateParts[1]}. ${dateParts[0]}` : event.date;
     const greetName = toVocative(registration.clientName) || 'Vážený účastníku';
@@ -364,6 +405,26 @@ export const generateEventRegistrationConfirmationEmail = (registration: any, ev
         : (typeof event.price === 'number' ? event.price : (Number(event.price) || 0));
     const priceStr = finalPrice.toLocaleString('cs-CZ');
     const lecturerName = resolveLecturerName(event);
+
+    const receiptPaymentId = receiptMeta?.paymentId || registration.paymentId;
+    const receiptPaidAt = receiptMeta?.paidAt || registration.paidAt || registration.registeredAt;
+    const receiptNumber = receiptMeta?.receiptNumber || registration.receiptNumber || formatReceiptNumber({
+        paymentId: receiptPaymentId,
+        fallbackId: registration.id,
+        dateIso: receiptPaidAt,
+    });
+    const receiptBlock = (isPaid && finalPrice > 0)
+        ? renderReceiptHtmlBox({
+            receiptNumber,
+            issuedAtIso: receiptPaidAt,
+            payerName: registration.clientName || 'Účastník akce',
+            payerEmail: registration.clientEmail,
+            subjectDescription: `Účast na skupinové akci: ${event.title} (${formattedDate})${registration.ticketTypeName ? ` – ${registration.ticketTypeName}` : ''}`,
+            amountCzk: finalPrice,
+            paymentMethodLabel: receiptMeta?.paymentMethodLabel || (registration.manualPayment ? 'Hotově / Bankovní převod' : 'Online platba kartou / Apple Pay / Google Pay (GoPay)'),
+            paymentId: receiptPaymentId,
+        })
+        : '';
 
     return `
     <div style="background-color:#f1e9dc;padding:32px 16px;font-family:Helvetica,Arial,sans-serif;">
@@ -410,6 +471,8 @@ export const generateEventRegistrationConfirmationEmail = (registration: any, ev
             <div style="color:#78716c;font-size:12px;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Cena ${isPaid ? 'uhrazena' : 'k úhradě'}</div>
             <div style="color:#1c1917;font-size:24px;font-weight:800;">${priceStr} Kč</div>
           </div>
+
+          ${receiptBlock}
 
           ${!isPaid && finalPrice > 0 ? `
           <p style="margin:0 0 20px;color:#57534e;font-size:15px;line-height:1.6;">
@@ -490,7 +553,8 @@ export const generateAdminEventRegistrationNotificationEmail = (
     registration: any,
     event: any,
     paymentState: 'free' | 'paid' | 'awaiting_payment' = 'paid',
-    baseUrl: string = 'https://rezervace.centrumunity.cz'
+    baseUrl: string = 'https://rezervace.centrumunity.cz',
+    receiptMeta?: Partial<ReceiptMetadata>
 ) => {
     const dateParts = event.date?.split('-') || [];
     const formattedDate = dateParts.length === 3 ? `${dateParts[2]}. ${dateParts[1]}. ${dateParts[0]}` : event.date;
@@ -502,6 +566,27 @@ export const generateAdminEventRegistrationNotificationEmail = (
         ? registration.ticketTypePrice
         : (typeof event.price === 'number' ? event.price : (Number(event.price) || 0));
     const priceStr = finalPrice.toLocaleString('cs-CZ');
+
+    const receiptPaymentId = receiptMeta?.paymentId || registration.paymentId;
+    const receiptPaidAt = receiptMeta?.paidAt || registration.paidAt || registration.registeredAt;
+    const receiptNumber = receiptMeta?.receiptNumber || registration.receiptNumber || formatReceiptNumber({
+        paymentId: receiptPaymentId,
+        fallbackId: registration.id,
+        dateIso: receiptPaidAt,
+    });
+    const receiptBlock = (paymentState === 'paid' && finalPrice > 0)
+        ? renderReceiptHtmlBox({
+            title: 'Doklad o úhradě (kopie pro účetnictví)',
+            receiptNumber,
+            issuedAtIso: receiptPaidAt,
+            payerName: registration.clientName || 'Účastník akce',
+            payerEmail: registration.clientEmail,
+            subjectDescription: `Účast na skupinové akci: ${event.title} (${formattedDate})${registration.ticketTypeName ? ` – ${registration.ticketTypeName}` : ''}`,
+            amountCzk: finalPrice,
+            paymentMethodLabel: receiptMeta?.paymentMethodLabel || (registration.manualPayment ? 'Hotově / Bankovní převod' : 'Online platba kartou / Apple Pay / Google Pay (GoPay)'),
+            paymentId: receiptPaymentId,
+        })
+        : '';
 
     const badgeConfig = {
         free: { bg: '#dcfce7', color: '#15803d', text: '✓ Bezplatná registrace (0 Kč)' },
@@ -597,6 +682,8 @@ export const generateAdminEventRegistrationNotificationEmail = (
             </table>
           </div>
 
+          ${receiptBlock}
+
           <div style="text-align:center;margin:28px 0 16px;">
             <a href="${adminLink}" style="display:inline-block;background-color:#6b8f71;color:#ffffff;padding:14px 28px;text-decoration:none;border-radius:8px;font-weight:700;font-size:15px;">
               Otevřít přehled v administraci
@@ -688,7 +775,8 @@ export const generateAdminEventCancellationNotificationEmail = (
 export const generateExtensionConfirmationEmail = (
   booking: Partial<Booking>,
   extraMinutes: number,
-  extensionPrice: number
+  extensionPrice: number,
+  receiptMeta?: Partial<ReceiptMetadata>
 ) => {
     const dateParts = booking.date?.split('-') || [];
     const formattedDate = dateParts.length === 3 ? `${dateParts[2]}. ${dateParts[1]}. ${dateParts[0]}` : booking.date;
@@ -706,6 +794,27 @@ export const generateExtensionConfirmationEmail = (
     const endH = Math.floor(endMin / 60);
     const endM = endMin % 60;
     const endTimeStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
+
+    const receiptPaymentId = receiptMeta?.paymentId || booking.extensionPaymentId || booking.paymentId;
+    const receiptPaidAt = receiptMeta?.paidAt || booking.extendedAt || new Date().toISOString();
+    const receiptNumber = receiptMeta?.receiptNumber || booking.extensionReceiptNumber || formatReceiptNumber({
+        paymentId: receiptPaymentId,
+        fallbackId: `${booking.id || 'EXT'}-EXT`,
+        dateIso: receiptPaidAt,
+    });
+    const receiptBlock = extensionPrice > 0
+        ? renderReceiptHtmlBox({
+            title: 'Doklad o úhradě (doplatek prodloužení)',
+            receiptNumber,
+            issuedAtIso: receiptPaidAt,
+            payerName: resolveBookingPayerName(booking),
+            payerEmail: booking.clientEmail,
+            subjectDescription: `Prodloužení pronájmu (${roomLabel}) o +${extraMinutes} min – ${formattedDate} (${booking.time} – ${endTimeStr})`,
+            amountCzk: extensionPrice,
+            paymentMethodLabel: receiptMeta?.paymentMethodLabel || 'Online platba kartou / Apple Pay / Google Pay (GoPay)',
+            paymentId: receiptPaymentId,
+        })
+        : '';
     
     const row = (label: string, value: string | number | undefined) => `
         <tr>
@@ -742,6 +851,8 @@ export const generateExtensionConfirmationEmail = (
             </table>
           </div>
 
+          ${receiptBlock}
+
           <p style="color:#57534e;font-size:14px;line-height:1.6;margin:0 0 8px;">
             Kalendářové exporty (.ics) a rozvrh studia byly automaticky aktualizovány.
           </p>
@@ -752,5 +863,92 @@ export const generateExtensionConfirmationEmail = (
     </div>
     `;
 };
+
+// Účetní / platební doklad pro administrátorku Evu (kopie do e-mailu při úhradě i vrácení platby)
+export const generateAdminPaymentReceiptEmail = (params: {
+    type: 'booking' | 'extension' | 'refund';
+    booking: Partial<Booking>;
+    amountCzk: number;
+    receiptNumber?: string;
+    paymentId?: string;
+    issuedAtIso?: string;
+    payerEmail?: string;
+    extraMinutes?: number;
+    reason?: string;
+    isManualRefund?: boolean;
+}) => {
+    const isRefund = params.type === 'refund';
+    const b = params.booking;
+    const formattedDate = formatCzechDate(b.date);
+    const roomLabel = b.room === 1 ? 'M1 – Malá místnost' : 'M2 – Velká místnost';
+    const payerName = resolveBookingPayerName(b);
+    const payerEmail = params.payerEmail || b.clientEmail;
+    const issuedAtIso = params.issuedAtIso || (isRefund ? b.cancelledAt : b.paidAt) || new Date().toISOString();
+    const paymentId = params.paymentId || (params.type === 'extension' ? b.extensionPaymentId : b.paymentId);
+    const receiptNumber = params.receiptNumber || (isRefund
+        ? formatRefundReceiptNumber({ paymentId, fallbackId: b.id, dateIso: issuedAtIso })
+        : formatReceiptNumber({ paymentId, fallbackId: b.id, dateIso: issuedAtIso }));
+
+    const subjectDescription = params.type === 'extension'
+        ? `Prodloužení pronájmu (${roomLabel}) o +${params.extraMinutes || 30} min – ${formattedDate} v ${b.time}`
+        : isRefund
+            ? `Vrácení platby / dobropis k pronájmu (${roomLabel}) – ${formattedDate} v ${b.time}${params.reason ? ` (${params.reason})` : ''}`
+            : `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${b.time}, ${b.durationMinutes || 60} min`;
+
+    const badgeBg = isRefund ? '#fef2f2' : '#dcfce7';
+    const badgeColor = isRefund ? '#991b1b' : '#166534';
+    const badgeText = isRefund
+        ? (params.isManualRefund ? '⚠ Opravný doklad – manuální vratka z účtu' : '↩ Opravný doklad – vráceno přes GoPay')
+        : params.type === 'extension'
+            ? '✓ Doklad o úhradě (doplatek prodloužení)'
+            : '✓ Doklad o úhradě (pronájem sálu)';
+
+    const heading = isRefund ? 'Opravný doklad – vrácení platby' : 'Účetní doklad – přijatá platba';
+    const paymentMethodLabel = isRefund
+        ? (params.isManualRefund ? 'Bankovní převod (manuální vyplacení z účtu)' : 'Vrácení na platební kartu přes GoPay')
+        : 'Online platba kartou / Apple Pay / Google Pay (GoPay)';
+
+    const receiptBox = renderReceiptHtmlBox({
+        title: isRefund ? 'Opravný doklad / Vratka (kopie pro účetnictví)' : 'Doklad o úhradě (kopie pro účetnictví)',
+        receiptNumber,
+        issuedAtIso,
+        payerName,
+        payerEmail,
+        subjectDescription,
+        amountCzk: params.amountCzk,
+        paymentMethodLabel,
+        paymentId,
+        isRefund,
+    });
+
+    return `
+    <div style="background-color:#f1e9dc;padding:32px 16px;font-family:Helvetica,Arial,sans-serif;">
+      <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+        ${emailHeader()}
+        <div style="padding:32px;">
+          <div style="display:inline-block;background:${badgeBg};color:${badgeColor};font-size:13px;font-weight:700;padding:6px 14px;border-radius:999px;margin-bottom:16px;">
+            ${badgeText}
+          </div>
+          <h1 style="margin:0 0 8px;font-size:21px;color:#1c1917;">${heading}</h1>
+          <p style="margin:0 0 16px;color:#57534e;font-size:14px;line-height:1.6;">
+            Ahoj Evo,<br/>
+            zasíláme automatickou kopii dokladu pro tvoje účetnictví a evidenci tržeb.
+          </p>
+
+          ${receiptBox}
+
+          <div style="background:#faf7f2;border:1px solid #ece3d6;border-radius:12px;padding:14px 18px;font-size:13px;color:#57534e;line-height:1.6;">
+            <div><strong>Lektor / Host:</strong> ${b.bookedByName || payerName}</div>
+            ${b.clientName && b.bookedByUserId !== 'guest' ? `<div><strong>Klient / Poznámka:</strong> ${b.clientName}</div>` : ''}
+            <div><strong>Termín lekce:</strong> ${formattedDate} v ${b.time} (${roomLabel}, ${b.durationMinutes || 60} min)</div>
+            ${b.id ? `<div><strong>ID rezervace:</strong> <span style="font-family:monospace;">${b.id}</span></div>` : ''}
+          </div>
+        </div>
+        ${emailFooter()}
+      </div>
+    </div>
+    `;
+};
+
 
 

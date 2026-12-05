@@ -16,7 +16,8 @@ import { Booking } from "./types";
 import { PRACTITIONERS } from "./constants";
 import { calculateRentalPrice, checkBookingCollision } from "./utils/scheduler";
 import { calculateCancellationPolicy } from "./utils/cancellationPolicy";
-import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail } from "./utils/emailTemplates";
+import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail, generateAdminPaymentReceiptEmail } from "./utils/emailTemplates";
+import { formatReceiptNumber, formatRefundReceiptNumber, resolveBookingPayerName } from "./utils/receipts";
 
 // Ošetření přechodných odpojení síťových soketů a gRPC streamů, aby nevedly k pádům procesu
 process.on("unhandledRejection", (reason: any) => {
@@ -1002,25 +1003,57 @@ async function startServer() {
         return res.json({ success: true, message: "Již zaplaceno" });
       }
 
-      await updateDoc(regRef, {
-        paymentStatus: "paid",
-        paidAt: new Date().toISOString(),
-        manualPayment: true
+      const paidAtIso = new Date().toISOString();
+      const receiptNumber = regData.receiptNumber || formatReceiptNumber({
+        paymentId: regData.paymentId,
+        fallbackId: String(id),
+        dateIso: paidAtIso,
       });
 
-      // Send confirmation email
-      if (emailConfigured() && regData.clientEmail) {
+      await updateDoc(regRef, {
+        paymentStatus: "paid",
+        paidAt: paidAtIso,
+        manualPayment: true,
+        receiptNumber,
+      });
+
+      // Send confirmation email + accounting receipt copy for admin
+      if (emailConfigured()) {
         const eventDoc = await getDoc(doc(db, "groupEvents", regData.eventId));
         if (eventDoc.exists()) {
           const eventData = await enrichEventData(eventDoc.data() as any);
-          try {
-            await sendEmail({
-              to: [regData.clientEmail],
-              subject: `Potvrzení platby: ${eventData.title} - Centrum Unity`,
-              html: generateEventRegistrationConfirmationEmail({ ...regData, paymentStatus: 'paid' }, eventData, true)
-            });
-          } catch (e: any) {
-            console.error("Chyba při odesílání manuálního potvrzení:", e.message);
+          const updatedReg = { ...regData, paymentStatus: "paid", paidAt: paidAtIso, manualPayment: true, receiptNumber };
+          const receiptMeta = { receiptNumber, paidAt: paidAtIso, paymentMethodLabel: "Hotově / Bankovní převod" };
+
+          if (regData.clientEmail) {
+            try {
+              await sendEmail({
+                to: [regData.clientEmail],
+                subject: `Potvrzení platby: ${eventData.title} - Centrum Unity`,
+                html: generateEventRegistrationConfirmationEmail(updatedReg, eventData, true, receiptMeta)
+              });
+            } catch (e: any) {
+              console.error("Chyba při odesílání manuálního potvrzení:", e.message);
+            }
+          }
+
+          const finalPrice = typeof regData.ticketTypePrice === "number"
+            ? regData.ticketTypePrice
+            : (typeof eventData.price === "number" ? eventData.price : (Number(eventData.price) || 0));
+
+          if (finalPrice > 0) {
+            try {
+              const adminEmail = await getAdminNotificationEmail();
+              if (adminEmail) {
+                await sendEmail({
+                  to: [adminEmail],
+                  subject: `[Doklad ${receiptNumber}] +${finalPrice} Kč – ${regData.clientName || 'Účastník'} (${eventData.title})`,
+                  html: generateAdminEventRegistrationNotificationEmail(updatedReg, eventData, 'paid', APP_BASE_URL, receiptMeta)
+                });
+              }
+            } catch (e: any) {
+              console.error("Chyba při odesílání účetního dokladu administrátorce:", e.message);
+            }
           }
         }
       }
@@ -1734,6 +1767,39 @@ async function startServer() {
           }
 
           await updateDoc(b.ref, updateData);
+
+          if (returnedCzk > 0 && emailConfigured()) {
+            try {
+              const adminEmail = await getAdminNotificationEmail();
+              if (adminEmail) {
+                const refundIssuedAt = updateData.cancelledAt || new Date().toISOString();
+                const refundReceiptNo = formatRefundReceiptNumber({
+                  paymentId: cleanPaymentId,
+                  fallbackId: paymentBookingId,
+                  dateIso: refundIssuedAt,
+                });
+                const updatedBooking = { ...b.data, ...updateData, id: paymentBookingId };
+                await sendEmail({
+                  to: [adminEmail],
+                  subject: `[Opravný doklad ${refundReceiptNo}] -${returnedCzk} Kč – ${resolveBookingPayerName(updatedBooking)}`,
+                  html: generateAdminPaymentReceiptEmail({
+                    type: 'refund',
+                    booking: updatedBooking,
+                    amountCzk: returnedCzk,
+                    receiptNumber: refundReceiptNo,
+                    paymentId: cleanPaymentId,
+                    issuedAtIso: refundIssuedAt,
+                    reason: adminCancelling
+                      ? 'Zrušeno administrátorkou (100 % vratka)'
+                      : `Storno poplatek ${policyFeePercentage} % (vráceno ${policyRefundPercentage} %)`,
+                    isManualRefund: manualRefundFallback,
+                  }),
+                });
+              }
+            } catch (mailErr: any) {
+              console.warn("Admin refund receipt email error:", mailErr?.message || mailErr);
+            }
+          }
         }
       }
 
@@ -1884,7 +1950,7 @@ async function startServer() {
 
       await updateDoc(booking.ref, updateData);
 
-      // Odeslání e-mailu lektorovi
+      // Odeslání e-mailu lektorovi + opravný doklad administrátorce při vratce > 0
       if (emailConfigured()) {
         try {
           const recipients = await recipientsFor(bData);
@@ -1897,6 +1963,38 @@ async function startServer() {
           }
         } catch (e: any) {
           console.warn("E-mail notification for shortened booking failed:", e);
+        }
+
+        if (refundCzk > 0) {
+          try {
+            const adminEmail = await getAdminNotificationEmail();
+            if (adminEmail) {
+              const shortenIssuedAt = updateData.shortenedAt || new Date().toISOString();
+              const shortenPayId = bData.paymentId ? String(bData.paymentId) : undefined;
+              const refundReceiptNo = formatRefundReceiptNumber({
+                paymentId: shortenPayId,
+                fallbackId: `${booking.ref.id}-SHORT`,
+                dateIso: shortenIssuedAt,
+              });
+              const updatedBooking = { ...bData, durationMinutes: newDurationMinutes, price: newPrice, id: booking.ref.id };
+              await sendEmail({
+                to: [adminEmail],
+                subject: `[Opravný doklad ${refundReceiptNo}] -${refundCzk} Kč – ${resolveBookingPayerName(updatedBooking)} (Zkrácení)`,
+                html: generateAdminPaymentReceiptEmail({
+                  type: 'refund',
+                  booking: updatedBooking,
+                  amountCzk: refundCzk,
+                  receiptNumber: refundReceiptNo,
+                  paymentId: shortenPayId,
+                  issuedAtIso: shortenIssuedAt,
+                  reason: `Zkrácení lekce z ${currentDuration} na ${newDurationMinutes} min`,
+                  isManualRefund: manualRefundFallback,
+                }),
+              });
+            }
+          } catch (mailErr: any) {
+            console.warn("Admin shorten receipt email error:", mailErr?.message || mailErr);
+          }
         }
       }
 
@@ -2027,7 +2125,15 @@ async function startServer() {
 
         const updateData: any = { paymentStatus: newStatus, paymentId: String(id) };
         if (newStatus === "paid") {
-          if (!current.paidAt) updateData.paidAt = new Date().toISOString();
+          const paidAtIso = current.paidAt || new Date().toISOString();
+          if (!current.paidAt) updateData.paidAt = paidAtIso;
+          if (!current.receiptNumber) {
+            updateData.receiptNumber = formatReceiptNumber({
+              paymentId: String(id),
+              fallbackId: regRef!.id,
+              dateIso: paidAtIso,
+            });
+          }
           updateData.cancelledAt = deleteField();
           updateData.cancellationReason = deleteField();
         }
@@ -2046,23 +2152,35 @@ async function startServer() {
           const eventDoc = await getDoc(doc(db, "groupEvents", regData.eventId));
           if (eventDoc.exists()) {
             const eventData = await enrichEventData(eventDoc.data() as any);
+            const receiptNumber = regData.receiptNumber || formatReceiptNumber({
+              paymentId: String(id),
+              fallbackId: regRef!.id,
+              dateIso: regData.paidAt,
+            });
+            const receiptMeta = { receiptNumber, paymentId: String(id), paidAt: regData.paidAt };
+            const paidAmountCzk = typeof regData.ticketTypePrice === "number"
+              ? regData.ticketTypePrice
+              : (typeof eventData.price === "number" ? eventData.price : (Number(eventData.price) || (Number(paymentStatus.amount) / 100) || 0));
+
             const recipients = [regData.clientEmail].filter(Boolean);
             if (recipients.length) {
               await sendEmail({
                 to: recipients,
                 subject: `Potvrzení platby: ${eventData.title} - Centrum Unity`,
-                html: generateEventRegistrationConfirmationEmail(regData, eventData, true)
+                html: generateEventRegistrationConfirmationEmail(regData, eventData, true, receiptMeta)
               });
               console.log(`Event registration confirmation email sent to ${recipients.join(', ')}`);
             }
 
-            // Odeslání notifikace o zaplacení administrátorce (Eva)
+            // Odeslání notifikace + kopie účetního dokladu o zaplacení administrátorce (Eva)
             const adminEmail = await getAdminNotificationEmail();
             if (adminEmail) {
               await sendEmail({
                 to: [adminEmail],
-                subject: `Platba přijata: ${eventData.title} (${regData.clientName || 'Účastník'})`,
-                html: generateAdminEventRegistrationNotificationEmail(regData, eventData, 'paid', APP_BASE_URL)
+                subject: paidAmountCzk > 0
+                  ? `[Doklad ${receiptNumber}] +${paidAmountCzk} Kč – ${regData.clientName || 'Účastník'} (${eventData.title})`
+                  : `Platba přijata: ${eventData.title} (${regData.clientName || 'Účastník'})`,
+                html: generateAdminEventRegistrationNotificationEmail(regData, eventData, 'paid', APP_BASE_URL, receiptMeta)
               });
               console.log(`Admin payment notification sent to ${adminEmail}`);
             }
@@ -2151,9 +2269,13 @@ async function startServer() {
     if (isExtensionParam) {
       let transitionedToExtensionPaid = false;
       let extraMinutesSent = 30;
+      let extPaidAtIso = "";
+      let extReceiptNo = "";
 
       await runTransaction(db, async (tx: any) => {
         transitionedToExtensionPaid = false;
+        extPaidAtIso = "";
+        extReceiptNo = "";
         const snap = await tx.get(bookingRef!);
         if (!snap.exists()) return;
         const current = snap.data() || {};
@@ -2173,14 +2295,22 @@ async function startServer() {
             return;
           }
 
+          extPaidAtIso = new Date().toISOString();
+          extReceiptNo = formatReceiptNumber({
+            paymentId: String(id),
+            fallbackId: `${bookingId}-EXT`,
+            dateIso: extPaidAtIso,
+          });
+
           tx.update(bookingRef!, {
             durationMinutes: newDuration,
             price: newPrice,
             status: "paid",
             extensionPaymentId: String(id),
+            extensionReceiptNumber: extReceiptNo,
             pendingExtension: deleteField(),
-            extendedAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
+            extendedAt: extPaidAtIso,
+            updatedAt: extPaidAtIso
           });
           transitionedToExtensionPaid = true;
         } else if (state === "CANCELED" || state === "TIMEOUTED") {
@@ -2195,14 +2325,50 @@ async function startServer() {
         try {
           const finalDoc = await getDoc(bookingRef!);
           const bookingData = finalDoc.data() as any;
+          const extAmountCzk = Number(paymentStatus.amount) / 100;
+          const receiptNumber = extReceiptNo || bookingData.extensionReceiptNumber || formatReceiptNumber({
+            paymentId: String(id),
+            fallbackId: `${bookingId}-EXT`,
+            dateIso: bookingData.extendedAt || extPaidAtIso,
+          });
+          const receiptMeta = {
+            receiptNumber,
+            paymentId: String(id),
+            paidAt: bookingData.extendedAt || extPaidAtIso,
+          };
+
           const recipients = await recipientsFor(bookingData);
           if (recipients.length) {
             await sendEmail({
               to: recipients,
               subject: 'Potvrzení prodloužení rezervace - Centrum Unity',
-              html: generateExtensionConfirmationEmail(bookingData, extraMinutesSent, Number(paymentStatus.amount) / 100)
+              html: generateExtensionConfirmationEmail(bookingData, extraMinutesSent, extAmountCzk, receiptMeta)
             });
             console.log(`Extension confirmation email sent to ${recipients.join(', ')} for booking ${bookingId}`);
+          }
+
+          if (extAmountCzk > 0) {
+            try {
+              const adminEmail = await getAdminNotificationEmail();
+              if (adminEmail) {
+                const fullBooking = { ...bookingData, id: bookingId };
+                await sendEmail({
+                  to: [adminEmail],
+                  subject: `[Doklad ${receiptNumber}] +${extAmountCzk} Kč – ${resolveBookingPayerName(fullBooking)} (Prodloužení)`,
+                  html: generateAdminPaymentReceiptEmail({
+                    type: 'extension',
+                    booking: fullBooking,
+                    amountCzk: extAmountCzk,
+                    receiptNumber,
+                    paymentId: String(id),
+                    issuedAtIso: receiptMeta.paidAt,
+                    extraMinutes: extraMinutesSent,
+                  }),
+                });
+              }
+            } catch (adminMailErr: any) {
+              console.error("Failed to send extension receipt email to admin:", adminMailErr.message);
+            }
           }
         } catch (e: any) {
           console.error("Failed to send extension confirmation email:", e.message);
@@ -2255,7 +2421,15 @@ async function startServer() {
 
       const updateData: any = { status: newStatus, paymentId: String(id) };
       if (newStatus === "paid") {
-        if (!current.paidAt) updateData.paidAt = new Date().toISOString();
+        const paidAtIso = current.paidAt || new Date().toISOString();
+        if (!current.paidAt) updateData.paidAt = paidAtIso;
+        if (!current.receiptNumber) {
+          updateData.receiptNumber = formatReceiptNumber({
+            paymentId: String(id),
+            fallbackId: bookingId,
+            dateIso: paidAtIso,
+          });
+        }
         updateData.cancelledAt = deleteField();
         updateData.cancellationReason = deleteField();
       }
@@ -2281,16 +2455,51 @@ async function startServer() {
       try {
         const finalDoc = await getDoc(bookingRef!);
         const bookingData = finalDoc.data() as any;
+        const paidCzk = Number(bookingData.price) || (Number(paymentStatus.amount) / 100) || 0;
+        const receiptNumber = bookingData.receiptNumber || formatReceiptNumber({
+          paymentId: String(id),
+          fallbackId: bookingId,
+          dateIso: bookingData.paidAt,
+        });
+        const receiptMeta = {
+          receiptNumber,
+          paymentId: String(id),
+          paidAt: bookingData.paidAt,
+        };
+
         const recipients = await recipientsFor(bookingData); // klient + lektor
         if (recipients.length) {
           await sendEmail({
             to: recipients,
             subject: 'Potvrzení zaplacené rezervace - Centrum Unity',
-            html: generateConfirmationEmail(bookingData, true)
+            html: generateConfirmationEmail(bookingData, true, receiptMeta)
           });
           console.log(`Confirmation email sent to ${recipients.join(', ')} for paid booking ${bookingId}`);
         } else {
           console.log(`Booking ${bookingId} zaplacena, ale bez příjemce (klient ani lektor nemá e-mail) - potvrzení neodesláno.`);
+        }
+
+        if (paidCzk > 0) {
+          try {
+            const adminEmail = await getAdminNotificationEmail();
+            if (adminEmail) {
+              const fullBooking = { ...bookingData, id: bookingId };
+              await sendEmail({
+                to: [adminEmail],
+                subject: `[Doklad ${receiptNumber}] +${paidCzk} Kč – ${resolveBookingPayerName(fullBooking)} (M${bookingData.room || 1})`,
+                html: generateAdminPaymentReceiptEmail({
+                  type: 'booking',
+                  booking: fullBooking,
+                  amountCzk: paidCzk,
+                  receiptNumber,
+                  paymentId: String(id),
+                  issuedAtIso: bookingData.paidAt,
+                }),
+              });
+            }
+          } catch (adminMailErr: any) {
+            console.error("Failed to send booking receipt email to admin:", adminMailErr.message);
+          }
         }
       } catch (e: any) {
         console.error("Failed to send confirmation email after payment:", e.message);
@@ -2496,17 +2705,23 @@ async function startServer() {
         return res.status(400).json({ error: "Chybí cílová e-mailová adresa (to)." });
       }
 
-      // Ukázková rezervace
+      // Ukázková rezervace včetně ukázkového účetního dokladu
+      const testPaidAt = new Date().toISOString();
+      const testPaymentId = "3000001234";
       const sampleBooking = {
         id: "TEST-" + Date.now(),
         bookedByName: "Testovací rezervace",
         clientName: req.user?.name || "Eva",
+        clientEmail: String(to),
         date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
         time: "17:00",
         durationMinutes: 90,
         room: 2 as const,
         equipment: "futon" as const,
         price: 525,
+        paymentId: testPaymentId,
+        paidAt: testPaidAt,
+        receiptNumber: formatReceiptNumber({ paymentId: testPaymentId, dateIso: testPaidAt }),
       };
 
       const html = generateConfirmationEmail(sampleBooking, true);
@@ -2693,6 +2908,39 @@ async function startServer() {
             html: generateCancellationEmail({ ...data, ...updatedFields }, refundMessage)
           });
         } catch (e: any) { console.error("Guest cancel email error:", e.message); }
+      }
+
+      if (emailConfigured() && refundAmountCzk > 0) {
+        try {
+          const adminEmail = await getAdminNotificationEmail();
+          if (adminEmail) {
+            const refundIssuedAt = updatedFields.cancelledAt || new Date().toISOString();
+            const refundReceiptNo = formatRefundReceiptNumber({
+              paymentId: data.paymentId,
+              fallbackId: bookingId,
+              dateIso: refundIssuedAt,
+            });
+            const updatedBooking = { ...data, ...updatedFields, id: bookingId };
+            await sendEmail({
+              to: [adminEmail],
+              subject: `[Opravný doklad ${refundReceiptNo}] -${refundAmountCzk} Kč – ${resolveBookingPayerName(updatedBooking)}`,
+              html: generateAdminPaymentReceiptEmail({
+                type: 'refund',
+                booking: updatedBooking,
+                amountCzk: refundAmountCzk,
+                receiptNumber: refundReceiptNo,
+                paymentId: data.paymentId ? String(data.paymentId) : undefined,
+                issuedAtIso: refundIssuedAt,
+                reason: cancellationFeeCzk > 0
+                  ? `Storno hostem (vráceno 50 %, storno poplatek ${cancellationFeeCzk} Kč)`
+                  : 'Storno hostem (> 7 dní předem, vráceno 100 %)',
+                isManualRefund: !!(data as any).manualRefundRequired,
+              }),
+            });
+          }
+        } catch (mailErr: any) {
+          console.warn("Guest cancel admin refund receipt error:", mailErr?.message || mailErr);
+        }
       }
 
       res.json({ success: true, message: refundMessage || "Rezervace byla zrušena." });

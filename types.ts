@@ -78,6 +78,8 @@ export interface Booking {
   rescheduledBy?: 'admin' | 'practitioner'; // Kdo přesun provedl
 
   paymentId?: string; // Pro refundace testovacích nebo skutečných plateb před uplynutím termínu
+  receiptNumber?: string; // Číslo účetního/platebního dokladu (např. CU-2026-3245678901)
+  extensionReceiptNumber?: string; // Číslo dokladu za prodloužení rezervace
   manualRefundRequired?: boolean; // Nastaveno na true, pokud automatická refundace přes GoPay selhala (např. kód 330) a je nutné vrátit peníze ručně z banky
   manualRefundSettled?: boolean;  // Nastaveno administrátorem, jakmile byly peníze odeslány z bankovního účtu
   manualRefundSettledAt?: string; // Datum vyrovnání manuální refundace
@@ -153,6 +155,7 @@ export interface EventRegistration {
   paymentStatus: 'paid' | 'unpaid' | 'awaiting_payment' | 'cancelled';
   registeredAt: string;
   paymentId?: string;
+  receiptNumber?: string;
   paymentUrl?: string;
   ticketTypeId?: string; // ID vybrané varianty vstupenky
   ticketTypeName?: string; // Název vybrané varianty vstupenky
