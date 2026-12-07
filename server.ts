@@ -16,7 +16,7 @@ import { Booking } from "./types";
 import { PRACTITIONERS } from "./constants";
 import { calculateRentalPrice, checkBookingCollision } from "./utils/scheduler";
 import { calculateCancellationPolicy } from "./utils/cancellationPolicy";
-import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail, generateAdminPaymentReceiptEmail } from "./utils/emailTemplates";
+import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail, generateAdminPaymentReceiptEmail, generateAdminSelfServiceGroupEventEmail } from "./utils/emailTemplates";
 import { formatReceiptNumber, formatRefundReceiptNumber, resolveBookingPayerName } from "./utils/receipts";
 
 // Ošetření přechodných odpojení síťových soketů a gRPC streamů, aby nevedly k pádům procesu
@@ -304,7 +304,7 @@ async function startServer() {
 
   // Očekávaná částka v haléřích počítaná POUZE z uložené rezervace (nikdy z klientského vstupu)
   const expectedAmountHaler = (b: any): number =>
-    Math.round(calculateRentalPrice(b?.bookedByUserId || "", b?.durationMinutes || 0, b?.room) * 100);
+    Math.round(calculateRentalPrice(b?.bookedByUserId || "", b?.durationMinutes || 0, b?.room, b?.createdAt) * 100);
 
   // E-mail lektora podle jeho ID (z kolekce practitioners)
   async function getPractitionerEmail(userId?: string): Promise<string> {
@@ -680,7 +680,29 @@ async function startServer() {
             updatedAt: new Date().toISOString()
           });
       });
-      
+
+      if (
+        booking.bookingType === "group_event" &&
+        booking.bookedByUserId !== "admin" &&
+        (booking.status === "paid" || booking.status === "deferred_payment") &&
+        emailConfigured()
+      ) {
+        getAdminNotificationEmail().then((adminEmail) => {
+          if (!adminEmail) return;
+          const statusLabel = booking.status === "paid"
+            ? "Potvrzeno / Zaplaceno"
+            : booking.paymentMethod === "online"
+              ? "Odložená online platba (> 120 dní)"
+              : "Faktura";
+          const titleSuffix = booking.serviceName && booking.serviceName !== "Skupinová akce" ? `: ${booking.serviceName}` : "";
+          return sendEmail({
+            to: [adminEmail],
+            subject: `[Nová skupinová akce${titleSuffix}] ${booking.date} v ${booking.time} (${booking.bookedByName || "Lektor"})`,
+            html: generateAdminSelfServiceGroupEventEmail(booking, statusLabel),
+          });
+        }).catch((err: any) => console.error("Failed to notify admin of self-service group event:", err.message));
+      }
+
       res.json({ success: true });
     } catch (error: any) {
       console.error("Error creating booking:", error);
@@ -1458,9 +1480,9 @@ async function startServer() {
         });
       }
 
-      // 2. Výpočet doplatku
+      // 2. Výpočet doplatku (zachovává ceník podle data vytvoření původní objednávky)
       const oldPrice = Number(bData.price) || 0;
-      const newTotalPrice = calculateRentalPrice(userId, newTotalMinutes, room);
+      const newTotalPrice = calculateRentalPrice(userId, newTotalMinutes, room, bData.createdAt);
       const diffPrice = Math.max(0, newTotalPrice - oldPrice);
       const amountHaler = Math.round(diffPrice * 100);
 
@@ -1870,7 +1892,7 @@ async function startServer() {
       const room = Number(bData.room) as 1 | 2;
       const userId = bData.bookedByUserId || 'guest';
       const oldPrice = Number(bData.price) || 0;
-      const newPrice = calculateRentalPrice(userId, newDurationMinutes, room);
+      const newPrice = calculateRentalPrice(userId, newDurationMinutes, room, bData.createdAt);
       const refundCzk = Math.max(0, oldPrice - newPrice);
       const shortenMinutes = currentDuration - newDurationMinutes;
 
@@ -2502,6 +2524,23 @@ async function startServer() {
             console.error("Failed to send booking receipt email to admin:", adminMailErr.message);
           }
         }
+
+        if (bookingData.bookingType === "group_event" && bookingData.bookedByUserId !== "admin") {
+          try {
+            const adminEmail = await getAdminNotificationEmail();
+            if (adminEmail) {
+              const fullBooking = { ...bookingData, id: bookingId };
+              const titleSuffix = bookingData.serviceName && bookingData.serviceName !== "Skupinová akce" ? `: ${bookingData.serviceName}` : "";
+              await sendEmail({
+                to: [adminEmail],
+                subject: `[Nová skupinová akce${titleSuffix}] ${bookingData.date} v ${bookingData.time} (${resolveBookingPayerName(fullBooking)})`,
+                html: generateAdminSelfServiceGroupEventEmail(fullBooking, "Zaplaceno online (GoPay)"),
+              });
+            }
+          } catch (groupAlertErr: any) {
+            console.error("Failed to send self-service group event alert to admin:", groupAlertErr.message);
+          }
+        }
       } catch (e: any) {
         console.error("Failed to send confirmation email after payment:", e.message);
       }
@@ -3062,12 +3101,17 @@ async function startServer() {
         if (!y || !mo || !da) return;
         const start = new Date(y, mo - 1, da, hh || 0, mm || 0);
         const end = new Date(start.getTime() + (b.durationMinutes || 60) * 60000);
-        const summary = `Rezervace ${b.room === 1 ? "M1" : "M2"}${b.clientName ? " – " + b.clientName : ""}`;
+        const isGroupBooking = b.bookingType === "group_event";
+        const groupTitle = b.serviceName && b.serviceName !== "Skupinová akce" ? b.serviceName : "Skupinová akce";
+        const summary = isGroupBooking
+          ? `${b.room === 1 ? "M1" : "M2"} · 👥 [Skupinová akce] ${groupTitle}`
+          : `Rezervace ${b.room === 1 ? "M1" : "M2"}${b.clientName ? " – " + b.clientName : ""}`;
         const descParts: string[] = [];
+        if (isGroupBooking) descParts.push("Typ: Skupinová akce");
         if (b.clientPhone) descParts.push("Tel: " + b.clientPhone);
         if (b.clientEmail) descParts.push("E-mail: " + b.clientEmail);
         if (b.note) descParts.push("Poznámka: " + b.note);
-        if (b.equipment) descParts.push("Vybavení: " + (b.equipment === "futon" ? "Futon" : b.equipment === "table" ? "Lehátko" : "Bez"));
+        if (b.equipment) descParts.push((isGroupBooking ? "Příprava sálu: " : "Vybavení: ") + (b.equipment === "futon" ? "Futon" : b.equipment === "table" ? "Lehátko" : "Volný sál (bez)"));
 
         ics += "BEGIN:VEVENT\r\n";
         ics += `UID:${d.id}@centrumunity.cz\r\n`;
@@ -3220,14 +3264,20 @@ async function startServer() {
         const start = new Date(y, mo - 1, da, hh || 0, mm || 0);
         const end = new Date(start.getTime() + (b.durationMinutes || 60) * 60000);
         const room = b.room === 1 ? "M1" : "M2";
-        // V master kalendáři je klíčové: která místnost + kdo (lektor) + pro koho (klient)
-        const summary = `${room} · ${b.bookedByName || "Rezervace"}${b.clientName ? " – " + b.clientName : ""}`;
+        const isGroupBooking = b.bookingType === "group_event";
+        const groupLabel = b.serviceName && b.serviceName !== "Skupinová akce" ? `${b.serviceName} ` : "";
+        // V master kalendáři je klíčové: která místnost + kdo (lektor) + pro koho (klient / skupinová akce)
+        const summary = isGroupBooking
+          ? `${room} · 👥 [Skupinová akce] ${groupLabel}(${b.bookedByName || "Lektor"})`
+          : `${room} · ${b.bookedByName || "Rezervace"}${b.clientName ? " – " + b.clientName : ""}`;
         const descParts: string[] = [];
+        if (isGroupBooking) descParts.push("Typ: Skupinová akce");
+        if (b.serviceName && b.serviceName !== "Skupinová akce") descParts.push("Název akce: " + b.serviceName);
         if (b.bookedByName) descParts.push("Lektor: " + b.bookedByName);
         if (b.clientName) descParts.push("Klient: " + b.clientName);
         if (b.clientPhone) descParts.push("Tel: " + b.clientPhone);
         if (b.note) descParts.push("Poznámka: " + b.note);
-        if (b.equipment) descParts.push("Vybavení: " + (b.equipment === "futon" ? "Futon" : b.equipment === "table" ? "Lehátko" : "Bez"));
+        if (b.equipment) descParts.push((isGroupBooking ? "Příprava sálu: " : "Vybavení: ") + (b.equipment === "futon" ? "Futon" : b.equipment === "table" ? "Lehátko" : "Volný sál (bez)"));
         descParts.push("Stav: " + (b.status === "paid" ? "Zaplaceno" : b.status === "awaiting_payment" || b.status === "deferred_payment" ? "Čeká na platbu" : b.status));
 
         ics += "BEGIN:VEVENT\r\n";

@@ -115,6 +115,9 @@ export const generateConfirmationEmail = (
         : booking.equipment === 'none' ? 'Bez vybavení'
         : '';
 
+    const isGroupEventBooking = booking.bookingType === 'group_event';
+    const groupTitleSuffix = isGroupEventBooking && booking.serviceName && booking.serviceName !== 'Skupinová akce' ? ` – ${booking.serviceName}` : '';
+
     const receiptPaymentId = receiptMeta?.paymentId || booking.paymentId;
     const receiptPaidAt = receiptMeta?.paidAt || booking.paidAt || booking.createdAt;
     const receiptNumber = receiptMeta?.receiptNumber || booking.receiptNumber || formatReceiptNumber({
@@ -129,7 +132,9 @@ export const generateConfirmationEmail = (
             issuedAtIso: receiptPaidAt,
             payerName: resolveBookingPayerName(booking),
             payerEmail: booking.clientEmail,
-            subjectDescription: `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${booking.time}, ${booking.durationMinutes || 60} min`,
+            subjectDescription: isGroupEventBooking
+                ? `Pronájem sálu – Skupinová akce${groupTitleSuffix} (${roomLabel}) – ${formattedDate} v ${booking.time}, ${booking.durationMinutes || 60} min`
+                : `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${booking.time}, ${booking.durationMinutes || 60} min`,
             amountCzk: numericPrice,
             paymentMethodLabel: receiptMeta?.paymentMethodLabel || (booking.paymentMethod === 'invoice' ? 'Faktura / Bankovní převod' : 'Online platba kartou / Apple Pay / Google Pay (GoPay)'),
             paymentId: receiptPaymentId,
@@ -163,10 +168,11 @@ export const generateConfirmationEmail = (
           <!-- Detail rezervace -->
           <div style="background:#faf7f2;border:1px solid #ece3d6;border-radius:12px;padding:20px 24px;margin-bottom:24px;">
             <table style="width:100%;border-collapse:collapse;">
+              ${isGroupEventBooking ? row('Typ rezervace', `Skupinová akce${groupTitleSuffix}`) : ''}
               ${row('Termín', `${formattedDate} v ${booking.time}`)}
               ${row('Místnost', roomLabel)}
               ${row('Doba trvání', `${booking.durationMinutes} min`)}
-              ${equipmentLabel ? row('Vybavení', equipmentLabel) : ''}
+              ${equipmentLabel ? row(isGroupEventBooking ? 'Příprava sálu' : 'Vybavení', equipmentLabel) : ''}
               ${row('Způsob platby', paymentInfo)}
               <tr><td colspan="2" style="border-top:1px solid #ece3d6;padding-top:12px;"></td></tr>
               <tr>
@@ -889,11 +895,16 @@ export const generateAdminPaymentReceiptEmail = (params: {
         ? formatRefundReceiptNumber({ paymentId, fallbackId: b.id, dateIso: issuedAtIso })
         : formatReceiptNumber({ paymentId, fallbackId: b.id, dateIso: issuedAtIso }));
 
+    const isGroupEventBooking = b.bookingType === 'group_event';
+    const groupTitleSuffix = isGroupEventBooking && b.serviceName && b.serviceName !== 'Skupinová akce' ? ` – ${b.serviceName}` : '';
+
     const subjectDescription = params.type === 'extension'
         ? `Prodloužení pronájmu (${roomLabel}) o +${params.extraMinutes || 30} min – ${formattedDate} v ${b.time}`
         : isRefund
             ? `Vrácení platby / dobropis k pronájmu (${roomLabel}) – ${formattedDate} v ${b.time}${params.reason ? ` (${params.reason})` : ''}`
-            : `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${b.time}, ${b.durationMinutes || 60} min`;
+            : isGroupEventBooking
+                ? `Pronájem sálu – Skupinová akce${groupTitleSuffix} (${roomLabel}) – ${formattedDate} v ${b.time}, ${b.durationMinutes || 60} min`
+                : `Pronájem prostor (${roomLabel}) – ${formattedDate} v ${b.time}, ${b.durationMinutes || 60} min`;
 
     const badgeBg = isRefund ? '#fef2f2' : '#dcfce7';
     const badgeColor = isRefund ? '#991b1b' : '#166534';
@@ -949,6 +960,60 @@ export const generateAdminPaymentReceiptEmail = (params: {
     </div>
     `;
 };
+
+// Notifikace pro administrátorku Evu při samoobslužné rezervaci skupinové akce v M2 lektorem/hostem
+export const generateAdminSelfServiceGroupEventEmail = (
+    booking: Partial<Booking>,
+    statusLabel: string = 'Potvrzeno v kalendáři'
+) => {
+    const formattedDate = formatCzechDate(booking.date);
+    const roomLabel = booking.room === 1 ? 'M1 – Malá místnost' : 'M2 – Velká místnost';
+    const title = booking.serviceName && booking.serviceName !== 'Skupinová akce'
+        ? booking.serviceName
+        : 'Skupinová akce (bez názvu)';
+    const equipmentLabel = booking.equipment === 'futon'
+        ? 'Futon'
+        : booking.equipment === 'table'
+            ? 'Lehátko'
+            : 'Volný sál (bez lehátka i futonu)';
+    const leaderName = resolveBookingPayerName(booking);
+
+    return `
+    <div style="background-color:#f1e9dc;padding:32px 16px;font-family:Helvetica,Arial,sans-serif;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.06);">
+        ${emailHeader()}
+        <div style="padding:32px;">
+          <div style="display:inline-block;background:#e0e7ff;color:#3730a3;font-size:13px;font-weight:700;padding:6px 14px;border-radius:999px;margin-bottom:16px;">
+            👥 Nová skupinová akce v kalendáři
+          </div>
+          <h1 style="margin:0 0 8px;font-size:21px;color:#1c1917;">${title}</h1>
+          <p style="margin:0 0 20px;color:#57534e;font-size:15px;line-height:1.6;">
+            Ahoj Evo,<br/>
+            lektor / externista si právě samostatně zarezervoval Velký sál (M2) pro skupinovou akci.
+          </p>
+
+          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
+            <table style="width:100%;border-collapse:collapse;font-size:14px;">
+              <tr><td style="padding:5px 0;color:#4338ca;">Lektor / Organizátor</td><td style="padding:5px 0;color:#1e1b4b;font-weight:700;text-align:right;">${leaderName}</td></tr>
+              ${booking.clientEmail ? `<tr><td style="padding:5px 0;color:#4338ca;">E-mail</td><td style="padding:5px 0;color:#1e1b4b;font-weight:600;text-align:right;">${booking.clientEmail}</td></tr>` : ''}
+              ${booking.clientPhone ? `<tr><td style="padding:5px 0;color:#4338ca;">Telefon</td><td style="padding:5px 0;color:#1e1b4b;font-weight:600;text-align:right;">${booking.clientPhone}</td></tr>` : ''}
+              <tr><td style="padding:5px 0;color:#4338ca;">Termín</td><td style="padding:5px 0;color:#1e1b4b;font-weight:700;text-align:right;">${formattedDate} v ${booking.time} (${booking.durationMinutes || 60} min)</td></tr>
+              <tr><td style="padding:5px 0;color:#4338ca;">Místnost</td><td style="padding:5px 0;color:#1e1b4b;font-weight:600;text-align:right;">${roomLabel}</td></tr>
+              <tr><td style="padding:5px 0;color:#4338ca;">Příprava sálu</td><td style="padding:5px 0;color:#1e1b4b;font-weight:700;text-align:right;">${equipmentLabel}</td></tr>
+              <tr><td style="padding:5px 0;color:#4338ca;">Cena pronájmu</td><td style="padding:5px 0;color:#1e1b4b;font-weight:700;text-align:right;">${Number(booking.price) || 0} Kč (${statusLabel})</td></tr>
+            </table>
+          </div>
+
+          <div style="background:#faf7f2;border-left:3px solid #6366f1;padding:12px 16px;font-size:13px;color:#57534e;line-height:1.6;">
+            <strong>Tip pro propagaci:</strong> Akce je v kalendáři označena jako <em>Skupinová akce</em>, aby ostatní lektoři věděli, jak sál připravit. Pokud chceš pomoct se sdílením letáčku nebo spoluprací na Instagramu, můžeš se s lektorem spojit.
+          </div>
+        </div>
+        ${emailFooter()}
+      </div>
+    </div>
+    `;
+};
+
 
 
 

@@ -38,7 +38,7 @@ const TermsPage: React.FC = () => {
 
                     <h3>3. Cena a platba</h3>
                     <p>
-                        Uvedené ceny v rezervačním systému jsou konečné a zahrnují všechny poplatky (vč. DPH dle platné sazby).<br/>
+                        Uvedené ceny v rezervačním systému jsou konečné a zahrnují všechny poplatky (provozovatel není plátcem DPH).<br/>
                         Platba za pronájem probíhá prostřednictvím online platební brány (GoPay / Stripe), nebo dodatečně na základě vystavené faktury 
                         (záleží na formě spolupráce).
                     </p>

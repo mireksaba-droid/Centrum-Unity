@@ -87,7 +87,7 @@ export const ExtendBookingModal: React.FC<ExtendBookingModalProps> = ({
         excludeBookingId: booking.id
       });
 
-      const newTotalPrice = calculateRentalPrice(booking.bookedByUserId, newDuration, booking.room);
+      const newTotalPrice = calculateRentalPrice(booking.bookedByUserId, newDuration, booking.room, booking.createdAt);
       const diffPrice = Math.max(0, newTotalPrice - (booking.price || 0));
 
       return {

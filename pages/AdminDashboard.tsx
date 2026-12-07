@@ -786,14 +786,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const evaPastBookings = pastPaidBookings.filter(isEvaBooking);
         const evaSavedCount = evaPastBookings.length;
         const evaSavedValue = evaPastBookings.reduce((sum, b) => {
-            const standardPrice = calculateRentalPrice('guest', b.durationMinutes || 60, (b.room || 1) as 1 | 2);
+            const standardPrice = calculateRentalPrice('guest', b.durationMinutes || 60, (b.room || 1) as 1 | 2, b.createdAt);
             return sum + standardPrice;
         }, 0);
 
         // Celková hodnota všech potvrzených rezervací Evy (včetně budoucích)
         const evaAllConfirmedBookings = confirmedBookings.filter(isEvaBooking);
         const evaAllSavedValue = evaAllConfirmedBookings.reduce((sum, b) => {
-            const standardPrice = calculateRentalPrice('guest', b.durationMinutes || 60, (b.room || 1) as 1 | 2);
+            const standardPrice = calculateRentalPrice('guest', b.durationMinutes || 60, (b.room || 1) as 1 | 2, b.createdAt);
             return sum + standardPrice;
         }, 0);
 
@@ -6000,7 +6000,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                             </td>
                                             <td className="px-6 py-4">
                                                 <div className="font-bold text-stone-900">{resolvePractitionerDisplayName(booking, practitioners)}</div>
-                                                <div className="text-xs text-indigo-600 font-medium">{booking.serviceName}</div>
+                                                {booking.bookingType === 'group_event' && (
+                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 mr-1.5 mt-0.5">
+                                                        Skupinová akce
+                                                    </span>
+                                                )}
+                                                {booking.serviceName && (
+                                                    <div className="text-xs text-indigo-600 font-medium">{booking.serviceName}</div>
+                                                )}
                                             </td>
                                             <td className="px-6 py-4">
                                                 <div className="flex flex-col gap-1">

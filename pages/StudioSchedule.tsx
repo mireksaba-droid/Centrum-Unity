@@ -1,13 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Booking, BookingStatus, Practitioner, GroupEvent, Role } from '../types';
-import { GENERATED_TIMES, BUFFER_SAME_USER, BUFFER_DIFF_USER, RENTAL_PRICING } from '../constants';
+import { GENERATED_TIMES, BUFFER_SAME_USER, BUFFER_DIFF_USER, RENTAL_PRICING_2027 } from '../constants';
 import Button from '../components/Button';
 import { MiniCalendar } from '../components/MiniCalendar';
-import { Calendar, ChevronLeft, ChevronRight, Clock, User, Check, AlertCircle, AlertTriangle, Info, Lock, Zap, LogOut, Loader2, Bed, Layers, Sparkles, History, Monitor, Smartphone, Mail, Phone, X, LayoutDashboard, RefreshCw, Scissors } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Clock, User, Users, Check, AlertCircle, AlertTriangle, Info, Lock, Zap, LogOut, Loader2, Bed, Layers, Sparkles, History, Monitor, Smartphone, Mail, Phone, X, LayoutDashboard, RefreshCw, Scissors } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../contexts/ToastContext';
 import { useStore } from '../store/useStore';
-import { checkBookingCollision, calculateRentalPrice, timeToMinutes } from '../utils/scheduler';
+import { checkBookingCollision, calculateRentalPrice, timeToMinutes, getRentalRates, isNewPricingActive } from '../utils/scheduler';
 import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
 import { generateConfirmationEmail } from '../utils/emailTemplates';
 import { capitalizeName } from '../utils/vocative';
@@ -149,6 +149,8 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
     const [duration, setDuration] = useState<number>(60);
     const [clientName, setClientName] = useState(''); 
     const [equipment, setEquipment] = useState<'table' | 'futon' | 'none'>('table');
+    const [bookingType, setBookingType] = useState<'individual' | 'group_event'>('individual');
+    const [groupEventTitle, setGroupEventTitle] = useState('');
     const [isProcessing, setIsProcessing] = useState(false);
 
     const [paymentIntentIdState, setPaymentIntentIdState] = useState<string | null>(null);
@@ -183,6 +185,8 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
             setDuration(60);
             setClientName('');
             setEquipment('table');
+            setBookingType('individual');
+            setGroupEventTitle('');
             setGuestName('');
             setGuestEmail('');
             setGuestPhone('');
@@ -320,7 +324,7 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
 
             setBookingToCancel(statusData.booking);
         } else if (statusData.status === 'occupied') {
-            if (statusData.booking?.id.startsWith('event-')) {
+            if (statusData.booking?.id.startsWith('event-') || statusData.booking?.bookingType === 'group_event') {
                 const eqLabel = getEquipmentLabel(statusData.booking.equipment);
                 addToast(
                     'info',
@@ -583,6 +587,12 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
         
         const finalPrice = calculateRentalPrice(currentUser.id, duration, selectedSlot.room);
 
+        const effectiveBookingType: 'individual' | 'group_event' =
+            selectedSlot.room === 2 && bookingType === 'group_event' ? 'group_event' : 'individual';
+        const effectiveServiceName = effectiveBookingType === 'group_event'
+            ? (groupEventTitle.trim() || 'Skupinová akce')
+            : undefined;
+
         try {
             await onBook({
                 bookedByUserId: currentUser.id,
@@ -594,6 +604,8 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                 price: finalPrice,
                 status: status,
                 paymentMethod: paymentMethod,
+                bookingType: effectiveBookingType,
+                serviceName: effectiveServiceName,
                 clientName: capitalizeName(clientName),
                 clientEmail: isGuest ? guestEmail : undefined,
                 clientPhone: isGuest ? guestPhone : undefined,
@@ -614,6 +626,8 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                     price: finalPrice,
                     status: status,
                     paymentMethod: paymentMethod,
+                    bookingType: effectiveBookingType,
+                    serviceName: effectiveServiceName,
                     clientName: capitalizeName(clientName),
                     clientEmail: isGuest ? guestEmail : undefined,
                     clientPhone: isGuest ? guestPhone : undefined,
@@ -667,6 +681,11 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
         setIsProcessing(true);
         const bookingId = `${selectedSlot.room}_${selectedSlot.date}_${selectedSlot.time}`;
         const price = calculateRentalPrice(practitioner.id, duration, selectedSlot.room);
+        const effectiveBookingType: 'individual' | 'group_event' =
+            selectedSlot.room === 2 && bookingType === 'group_event' ? 'group_event' : 'individual';
+        const effectiveServiceName = effectiveBookingType === 'group_event'
+            ? (groupEventTitle.trim() || 'Skupinová akce')
+            : undefined;
         try {
             // 1. Založíme rezervaci za lektora ve stavu "čeká na platbu"
             await onBook({
@@ -679,6 +698,8 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                 price,
                 status: 'awaiting_payment',
                 paymentMethod: 'online',
+                bookingType: effectiveBookingType,
+                serviceName: effectiveServiceName,
                 clientName: capitalizeName(clientName),
                 equipment
             });
@@ -848,22 +869,35 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                         const getEqShort = (eq?: 'table' | 'futon' | 'none') =>
                                             eq === 'futon' ? 'Futon' : eq === 'table' ? 'Lehátko' : 'Volný sál (bez lehátka i futonu)';
                                         
+                                        const isGroupBooking = !!(data.booking?.id.startsWith('event-') || data.booking?.bookingType === 'group_event');
+                                        const isAdminGroupEvent = !!data.booking?.id.startsWith('event-');
+
                                         if (data.status === 'past') {
                                             bgClass = "bg-stone-100/60 cursor-not-allowed";
                                         } else if (data.status === 'mine') {
-                                            if (data.booking?.id.startsWith('event-')) {
+                                            if (isGroupBooking) {
+                                                const isPending = data.booking?.status === 'awaiting_payment';
                                                 const eq = data.booking?.equipment || 'none';
                                                 const eqText = eq === 'table' ? 'Lehátko' : eq === 'futon' ? 'Futon' : 'Volný sál';
-                                                bgClass = "bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex flex-col items-center justify-center py-0.5 leading-tight";
-                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || ''} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
+                                                bgClass = `bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm flex flex-col items-center justify-center py-0.5 leading-tight ${isPending ? 'opacity-70 ring-2 ring-amber-300 ring-inset' : ''}`;
+                                                const ownerHint = (currentUser.role === Role.ADMIN && !isAdminGroupEvent && data.booking?.bookedByUserId !== currentUser.id)
+                                                    ? ` · ${data.booking?.bookedByName || ''}`
+                                                    : '';
+                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || 'Skupinová akce'} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
                                                 content = (
                                                     <>
                                                         <span className="text-[9px] font-bold truncate px-1 uppercase max-w-full">Skupinová akce</span>
-                                                        <span className="flex items-center gap-0.5 text-[8px] font-medium text-indigo-100 truncate px-1 mt-0.5 max-w-full">
-                                                            {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
-                                                            {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
-                                                            <span>{eqText}</span>
-                                                        </span>
+                                                        {isPending ? (
+                                                            <span className="flex items-center gap-0.5 text-[8px] font-bold text-amber-100 uppercase mt-0.5">
+                                                                <Clock className="w-2.5 h-2.5" /> platba
+                                                            </span>
+                                                        ) : (
+                                                            <span className="flex items-center gap-0.5 text-[8px] font-medium text-indigo-100 truncate px-1 mt-0.5 max-w-full">
+                                                                {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
+                                                                {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
+                                                                <span>{eqText}{ownerHint}</span>
+                                                            </span>
+                                                        )}
                                                     </>
                                                 );
                                             } else {
@@ -896,19 +930,26 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                                 );
                                             }
                                         } else if (data.status === 'occupied') {
-                                            if (data.booking?.id.startsWith('event-')) {
+                                            if (isGroupBooking) {
+                                                const isPending = data.booking?.status === 'awaiting_payment';
                                                 const eq = data.booking?.equipment || 'none';
                                                 const eqText = eq === 'table' ? 'Lehátko' : eq === 'futon' ? 'Futon' : 'Volný sál';
-                                                bgClass = "bg-indigo-100 hover:bg-indigo-200/70 cursor-pointer border border-indigo-200 flex flex-col items-center justify-center py-0.5 leading-tight";
-                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || ''} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
+                                                bgClass = `bg-indigo-100 hover:bg-indigo-200/70 cursor-pointer border border-indigo-200 flex flex-col items-center justify-center py-0.5 leading-tight ${isPending ? 'opacity-75 ring-2 ring-amber-300 ring-inset' : ''}`;
+                                                cellTitle = `Skupinová akce: ${data.booking?.serviceName || 'Skupinová akce'} (${data.booking?.bookedByName || ''}) · Příprava: ${getEqShort(eq)}`;
                                                 content = (
                                                     <>
                                                         <span className="text-[9px] font-bold text-indigo-800 truncate px-1 max-w-full">Skupinová akce</span>
-                                                        <span className="flex items-center gap-0.5 text-[8px] font-semibold text-indigo-600 truncate px-1 mt-0.5 max-w-full">
-                                                            {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
-                                                            {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
-                                                            <span>{eqText}</span>
-                                                        </span>
+                                                        {isPending ? (
+                                                            <span className="flex items-center gap-0.5 text-[8px] font-bold text-amber-700 uppercase mt-0.5">
+                                                                <Clock className="w-2.5 h-2.5" /> platba
+                                                            </span>
+                                                        ) : (
+                                                            <span className="flex items-center gap-0.5 text-[8px] font-semibold text-indigo-600 truncate px-1 mt-0.5 max-w-full">
+                                                                {eq === 'table' && <Bed className="w-2.5 h-2.5 shrink-0" />}
+                                                                {eq === 'futon' && <Layers className="w-2.5 h-2.5 shrink-0" />}
+                                                                <span>{eqText}</span>
+                                                            </span>
+                                                        )}
                                                     </>
                                                 );
                                             } else {
@@ -1007,22 +1048,101 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                         
                         <div className={`p-6 space-y-6 overflow-y-auto`}>
                             {/* Room Info */}
-                            <div className="flex gap-4">
-                                <div className={`flex-1 p-3 rounded-xl border-2 text-center ${selectedSlot.room === 1 ? 'border-sage-500 bg-sage-50 text-sage-800' : 'border-stone-100 text-stone-400 bg-stone-50 opacity-50'}`}>
-                                    <div className="text-xs font-bold uppercase mb-1">Místnost 1</div>
-                                    <div className="font-bold text-sm md:text-base">Malá Terapeutovna</div>
-                                    <div className="text-xs mt-1">{RENTAL_PRICING.room1} Kč/h</div>
+                            {(() => {
+                                const currentRates = getRentalRates();
+                                const show2027Hint = !isNewPricingActive();
+                                return (
+                                    <div className="flex gap-4">
+                                        <div className={`flex-1 p-3 rounded-xl border-2 text-center ${selectedSlot.room === 1 ? 'border-sage-500 bg-sage-50 text-sage-800' : 'border-stone-100 text-stone-400 bg-stone-50 opacity-50'}`}>
+                                            <div className="text-xs font-bold uppercase mb-1">Místnost 1</div>
+                                            <div className="font-bold text-sm md:text-base">Malá Terapeutovna</div>
+                                            <div className="text-xs mt-1 font-semibold">{currentRates.room1} Kč/h</div>
+                                            {show2027Hint && (
+                                                <div className="text-[10px] text-stone-500 mt-0.5">od 1. 1. 2027: {RENTAL_PRICING_2027.room1} Kč/h</div>
+                                            )}
+                                        </div>
+                                        <div className={`flex-1 p-3 rounded-xl border-2 text-center ${selectedSlot.room === 2 ? 'border-sage-500 bg-sage-50 text-sage-800' : 'border-stone-100 text-stone-400 bg-stone-50 opacity-50'}`}>
+                                            <div className="text-xs font-bold uppercase mb-1">Místnost 2</div>
+                                            <div className="font-bold text-sm md:text-base">Velký Sál</div>
+                                            <div className="text-xs mt-1 font-semibold">{currentRates.room2} Kč/h</div>
+                                            {show2027Hint && (
+                                                <div className="text-[10px] text-stone-500 mt-0.5">od 1. 1. 2027: {RENTAL_PRICING_2027.room2} Kč/h</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Booking Type Selection (Individual vs Self-Service Group Event in Room 2) */}
+                            {selectedSlot.room === 2 ? (
+                                <div className="space-y-3">
+                                    <label className="block text-sm font-bold text-stone-700">Typ rezervace</label>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setBookingType('individual');
+                                                if (equipment === 'none') setEquipment('table');
+                                            }}
+                                            className={`p-3 rounded-xl border-2 flex items-center justify-center gap-2 text-sm font-bold transition-all ${
+                                                bookingType === 'individual'
+                                                    ? 'border-sage-600 bg-sage-50 text-sage-900 shadow-xs'
+                                                    : 'border-stone-200 text-stone-600 hover:border-sage-200 hover:bg-stone-50'
+                                            }`}
+                                        >
+                                            <User className="w-4 h-4 shrink-0" />
+                                            <span>Individuální (1-on-1)</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setBookingType('group_event');
+                                                if (equipment === 'table') setEquipment('none');
+                                            }}
+                                            className={`p-3 rounded-xl border-2 flex items-center justify-center gap-2 text-sm font-bold transition-all ${
+                                                bookingType === 'group_event'
+                                                    ? 'border-indigo-600 bg-indigo-50 text-indigo-950 shadow-xs'
+                                                    : 'border-stone-200 text-stone-600 hover:border-indigo-200 hover:bg-indigo-50/40'
+                                            }`}
+                                        >
+                                            <Users className="w-4 h-4 shrink-0" />
+                                            <span>Skupinová akce</span>
+                                        </button>
+                                    </div>
+
+                                    {bookingType === 'group_event' && (
+                                        <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 space-y-2.5 animate-in fade-in">
+                                            <div>
+                                                <label className="block text-xs font-bold text-indigo-950 mb-1">
+                                                    Název skupinové akce (Volitelné)
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={groupEventTitle}
+                                                    onChange={e => setGroupEventTitle(e.target.value)}
+                                                    placeholder="Např. Kakaová ceremonie, Sound healing, Workshop..."
+                                                    className="w-full p-2.5 bg-white border border-indigo-200 rounded-lg text-sm text-stone-900 placeholder-stone-400 focus:ring-2 focus:ring-indigo-500 outline-none"
+                                                />
+                                            </div>
+                                            <p className="text-xs text-indigo-900 leading-relaxed">
+                                                Termín se v kalendáři ostatním zobrazí jako <strong>Skupinová akce</strong> včetně požadované přípravy sálu (Volný sál / Futon / Lehátko). Eva obdrží automatické upozornění e-mailem (ráda pomůže s propagací a sdílením na Instagramu).
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
-                                <div className={`flex-1 p-3 rounded-xl border-2 text-center ${selectedSlot.room === 2 ? 'border-sage-500 bg-sage-50 text-sage-800' : 'border-stone-100 text-stone-400 bg-stone-50 opacity-50'}`}>
-                                    <div className="text-xs font-bold uppercase mb-1">Místnost 2</div>
-                                    <div className="font-bold text-sm md:text-base">Velký Sál</div>
-                                    <div className="text-xs mt-1">{RENTAL_PRICING.room2} Kč/h</div>
-                                </div>
-                            </div>
+                            ) : (
+                                <p className="text-[11px] text-stone-500 -mt-3 text-center">
+                                    Pro skupinové akce vyberte v rozvrhu Místnost 2 (Velký sál).
+                                </p>
+                            )}
 
                             {/* Equipment Selection */}
                             <div>
-                                <label className="block text-sm font-bold text-stone-700 mb-2">Jaké vybavení potřebujete?</label>
+                                <label className="block text-sm font-bold text-stone-700 mb-2">
+                                    {selectedSlot.room === 2 && bookingType === 'group_event'
+                                        ? 'Příprava sálu pro skupinovou akci:'
+                                        : 'Jaké vybavení potřebujete?'}
+                                </label>
                                 <div className="grid grid-cols-3 gap-3">
                                     <button
                                         onClick={() => setEquipment('table')}
@@ -1055,7 +1175,9 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                         }`}
                                     >
                                         <X className="w-6 h-6" />
-                                        <span className="font-bold text-sm">Bez vybavení</span>
+                                        <span className="font-bold text-sm">
+                                            {selectedSlot.room === 2 && bookingType === 'group_event' ? 'Volný sál (bez)' : 'Bez vybavení'}
+                                        </span>
                                     </button>
                                 </div>
                             </div>
@@ -1314,10 +1436,15 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                     {isAdmin ? <LayoutDashboard className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
                                 </div>
                                 <div className="text-left">
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <h3 className="text-base font-bold text-stone-900 leading-tight">
                                             {isAdmin ? 'Správa rezervace lektora' : 'Detail rezervace'}
                                         </h3>
+                                        {bookingToCancel.bookingType === 'group_event' && (
+                                            <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-600 text-white px-2 py-0.5 rounded-full">
+                                                Skupinová akce
+                                            </span>
+                                        )}
                                         {isAdmin && (
                                             <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">
                                                 Eva (Správce)
@@ -1368,8 +1495,14 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                     </span>
                                 </div>
 
-                                {(bookingToCancel.clientName || bookingToCancel.note) && (
+                                {(bookingToCancel.serviceName || bookingToCancel.clientName || bookingToCancel.note) && (
                                     <div className="pt-2 border-t border-stone-200/60 space-y-1 text-xs">
+                                        {bookingToCancel.serviceName && bookingToCancel.bookingType === 'group_event' && (
+                                            <div className="flex items-center gap-1.5 text-indigo-800">
+                                                <Users className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                                <span>Skupinová akce: <strong>{bookingToCancel.serviceName}</strong></span>
+                                            </div>
+                                        )}
                                         {bookingToCancel.clientName && (
                                             <div className="flex items-center gap-1.5 text-stone-700">
                                                 <User className="w-3.5 h-3.5 text-stone-400 shrink-0" />

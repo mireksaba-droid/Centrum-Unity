@@ -144,6 +144,8 @@ export const useStore = create<AppState>()(
           createdAt: new Date().toISOString()
         };
 
+        if (bookingData.bookingType) newBooking.bookingType = bookingData.bookingType;
+        if (bookingData.serviceName) newBooking.serviceName = bookingData.serviceName;
         if (bookingData.clientName) newBooking.clientName = bookingData.clientName;
         if (bookingData.clientEmail) newBooking.clientEmail = bookingData.clientEmail;
         if (bookingData.clientPhone) newBooking.clientPhone = bookingData.clientPhone;

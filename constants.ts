@@ -26,8 +26,18 @@ export const GENERATED_TIMES = [
 ];
 
 export const RENTAL_PRICING = {
-    room1: 350, // Kč per hour
-    room2: 350  // Kč per hour
+    room1: 350, // Kč per hour (do 31. 12. 2026)
+    room2: 350, // Kč per hour (do 31. 12. 2026)
+    fullDay: 1700 // Celý den (720 min) do 31. 12. 2026
+};
+
+// Nový jednotný ceník platný od 1. 1. 2027 00:00 českého času pro nově vytvořené objednávky
+export const NEW_PRICING_EFFECTIVE_AT = '2027-01-01T00:00:00+01:00';
+
+export const RENTAL_PRICING_2027 = {
+    room1: 400, // Kč per hour (individuální pronájmy od 1. 1. 2027)
+    room2: 400, // Kč per hour (individuální i skupinové akce od 1. 1. 2027)
+    fullDay: 1800 // Celý den (720 min) od 1. 1. 2027
 };
 
 export const CATEGORIES = ['Vše', 'Terapie', 'Masáže', 'Fyzio', 'Koučink', 'Jóga', 'Pronájem prostor', 'Management'];

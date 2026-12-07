@@ -633,7 +633,16 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
                                         <div className="flex-1">
                                             <div className="flex flex-col sm:flex-row justify-between items-start gap-2">
                                                 <div>
-                                                    <h4 className="font-bold text-stone-900 text-lg leading-tight">{booking.serviceName}</h4>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <h4 className="font-bold text-stone-900 text-lg leading-tight">
+                                                            {booking.serviceName || (booking.bookingType === 'group_event' ? 'Skupinová akce' : `Pronájem ${booking.room === 1 ? 'M1 (Malá)' : 'M2 (Velká)'}`)}
+                                                        </h4>
+                                                        {booking.bookingType === 'group_event' && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                                                Skupinová akce
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <div className="text-xs text-stone-400 font-medium mt-0.5">#{booking.id.slice(-6).toUpperCase()}</div>
                                                 </div>
                                                 <div className={`flex items-center gap-2 text-xs font-bold px-2.5 py-1.5 rounded-full w-fit ${

@@ -43,6 +43,7 @@ export interface Booking {
   bookedByName: string;   // Jméno lektora
   
   // Expanded fields for dashboard compatibility and CRM
+  bookingType?: 'individual' | 'group_event';
   serviceName?: string;
   equipment?: 'table' | 'futon' | 'none';
   

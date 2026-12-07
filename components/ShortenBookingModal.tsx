@@ -54,7 +54,7 @@ export const ShortenBookingModal: React.FC<ShortenBookingModalProps> = ({
       const newEndTime = formatMinutesToTime(startMinutes + newDur);
       const freedMinutes = currentDuration - newDur;
       const originalPrice = Number(booking.price) || 0;
-      const newPrice = calculateRentalPrice(booking.bookedByUserId, newDur, booking.room);
+      const newPrice = calculateRentalPrice(booking.bookedByUserId, newDur, booking.room, booking.createdAt);
       const refundAmount = Math.max(0, originalPrice - newPrice);
 
       return {

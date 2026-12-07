@@ -1,5 +1,5 @@
 import { Booking } from '../types';
-import { BUFFER_SAME_USER, BUFFER_DIFF_USER, RENTAL_PRICING } from '../constants';
+import { BUFFER_SAME_USER, BUFFER_DIFF_USER, RENTAL_PRICING, NEW_PRICING_EFFECTIVE_AT, RENTAL_PRICING_2027 } from '../constants';
 
 // Helper: Convert time "14:30" -> minutes 870
 export const timeToMinutes = (time: string): number => {
@@ -94,9 +94,35 @@ export const checkBookingCollision = ({
     return { hasCollision: false };
 };
 
-export const calculateRentalPrice = (userId: string, minutes: number, room: 1 | 2): number => {
+const NEW_PRICING_TIMESTAMP_MS = Date.parse(NEW_PRICING_EFFECTIVE_AT);
+
+export const isNewPricingActive = (createdAt?: string | Date): boolean => {
+    if (createdAt instanceof Date) {
+        const ts = createdAt.getTime();
+        return Number.isNaN(ts) ? Date.now() >= NEW_PRICING_TIMESTAMP_MS : ts >= NEW_PRICING_TIMESTAMP_MS;
+    }
+    if (typeof createdAt === 'string' && createdAt.trim() !== '') {
+        const ts = Date.parse(createdAt);
+        if (!Number.isNaN(ts)) {
+            return ts >= NEW_PRICING_TIMESTAMP_MS;
+        }
+    }
+    return Date.now() >= NEW_PRICING_TIMESTAMP_MS;
+};
+
+export const getRentalRates = (createdAt?: string | Date) => {
+    return isNewPricingActive(createdAt) ? RENTAL_PRICING_2027 : RENTAL_PRICING;
+};
+
+export const calculateRentalPrice = (
+    userId: string,
+    minutes: number,
+    room: 1 | 2,
+    createdAt?: string | Date
+): number => {
     if (userId === 'admin') return 0;
-    if (minutes >= 720) return 1700;
-    const rate = room === 1 ? RENTAL_PRICING.room1 : RENTAL_PRICING.room2;
+    const rates = getRentalRates(createdAt);
+    if (minutes >= 720) return rates.fullDay;
+    const rate = room === 1 ? rates.room1 : rates.room2;
     return (minutes / 60) * rate;
 };

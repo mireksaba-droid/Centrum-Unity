@@ -71,7 +71,10 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
    - **Ochrana při přesunu (Reschedule):** Při změně termínu administrátorem či lektorem (`RescheduleModal.tsx`) se živě vyhodnocují kolize s existujícími rezervacemi. Kolidující termín nelze potvrdit.
    - **Měkké varování (Paralelní rezervace):** Lektor může ve výjimečných situacích zarezervovat obě místnosti (M1 i M2) na stejný čas. V takovém případě kontrola kolizí nevyhodnotí stav jako nekompatibilní kolizi (`hasCollision = false`), nýbrž vrátí textové varování (`warning`).
    - **State-driven potvrzení v UI:** Místo systémového dialogu prohlížeče (`window.confirm`), který bývá v sandboxovaných iframech blokován, se přímo v modálním okně rezervace zobrazí designový varovný box s checkboxem *„Beru na vědomí a chci přesto pokračovat“*. Dokud není políčko zaškrtnuto, je potvrzovací tlačítko deaktivováno.
-4. Cena se počítá funkcí `calculateRentalPrice` (admin má **0 Kč zdarma**).
+4. **Ceník pronájmu (`calculateRentalPrice` podle data vytvoření objednávky `createdAt`):**
+   - **Objednávky vytvořené do 31. 12. 2026 (23:59:59 CET):** `350 Kč/h` (M1 i M2), celý den (≥ 720 min) = `1 700 Kč` — tento tarif se zachovává i při pozdější úhradě, prodloužení nebo zkrácení dané objednávky v roce 2027.
+   - **Objednávky vytvořené od 1. 1. 2027 (00:00 CET, `NEW_PRICING_EFFECTIVE_AT`):** jednotná sazba **`400 Kč/h`** pro M1 i M2 (individuální 1-on-1 pronájmy i samoobslužné skupinové akce), celý den (≥ 720 min) = **`1 800 Kč`**.
+   - Administrátor (`admin` / Eva) má pronájem stále **0 Kč zdarma**.
 5. Uložení: lokální store + Firestore (`saveBookingToFirestore`, transakce a kolizní zámek proti dvojité rezervaci).
 6. Platba podle scénáře (viz sekce 6).
 7. **Prodloužení již zaplacené rezervace (Extension):**
@@ -106,11 +109,16 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
     - **Auditní záznam:** Zkrácení eviduje pole `shortenedAt`, `shortenedBy: 'admin'`, `shortenedByName: 'Eva (Administrátor)'`, `originalDurationMinutes`, `originalPrice`, `shortenRefundAmount` a `shortenReason`.
     - **Notifikace:** Lektorovi je odeslán e-mail `generateShortenEmail` s informací o zkrácení o X minut a částce vrácené na kartu. Uvolněný čas je ihned k dispozici pro ostatní rezervace.
 
-### C. Skupinové události (veřejné)
-Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou, cenou a volbou přípravy sálu (`equipment`: výchozí *Volný sál – bez lehátka i futonu*, případně *Lehátko* či *Futon*). Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
-*   **Zobrazení v kalendáři (`StudioSchedule.tsx`) a ICS feedech:** Všechny skupinové události se v rozvrhu jednotně zobrazují jako **„Skupinová akce“** (místo obecného „Cizí akce“) spolu s jasnou informací o přípravě sálu (*Volný sál*, *Lehátko*, nebo *Futon*) přímo v buňce kalendáře, při najetí myší i po kliknutí na termín.
-*   **Pravidlo počítání kapacity:** Do celkové obsazenosti akce se započítávají pouze aktivní registrace (ve stavu `paid`, `awaiting_payment` atd.). Registrace, které byly stornovány (`cancelled`), se do celkového počtu obsazených míst nezapočítávají, takže automaticky uvolňují kapacitu sálu zpět pro ostatní zájemce.
-*   **Notifikace pro správce (Eva):** Při každé nové registraci či změně stavu registrace na skupinovou akci je automaticky odesílán e-mail na adresu správkyně `kadlecova-eva@seznam.cz` (nebo dle env `ADMIN_NOTIFICATION_EMAIL` / profilu `admin`), viz sekce 6.
+### C. Skupinové akce a události
+1. **Samoobslužná rezervace skupinové akce lektory v kalendáři (`bookingType: 'group_event'`):**
+   - Při rezervaci **Velkého sálu (Místnost 2)** v `StudioSchedule.tsx` může lektor či externista zvolit typ rezervace **„Skupinová akce“** (místo individuálního sezení 1-on-1), volitelně doplnit název akce (`serviceName`) a zvolit přípravu sálu (*Volný sál*, *Lehátko*, *Futon*).
+   - Platí stejná jednotná hodinová sazba jako pro individuální pronájmy (`350 Kč/h` do 31. 12. 2026, `400 Kč/h` pro objednávky od 1. 1. 2027).
+   - V kalendáři ostatních lektorů i v ICS feedech se termín jasně zobrazuje jako **„Skupinová akce“** včetně požadované přípravy sálu, aby lektoři věděli, jak sál připravit/uklidit.
+   - Po potvrzení/zaplacení akce automaticky odejde upozornění správkyni Evě (`generateAdminSelfServiceGroupEventEmail`), aby o akci věděla a mohla pomoci s propagací na Instagramu.
+2. **Veřejné skupinové události s prodejem vstupenek (`GroupEvent`):**
+   - Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou, cenou a volbou přípravy sálu (`equipment`). Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
+   - **Pravidlo počítání kapacity:** Do celkové obsazenosti akce se započítávají pouze aktivní registrace (ve stavu `paid`, `awaiting_payment` atd.). Stornované registrace (`cancelled`) automaticky uvolňují kapacitu zpět.
+   - **Notifikace pro správce (Eva):** Při každé nové registraci či změně stavu registrace na skupinovou akci je automaticky odesílán e-mail na adresu správkyně `kadlecova-eva@seznam.cz` (nebo dle env `ADMIN_NOTIFICATION_EMAIL` / profilu `admin`), viz sekce 6.
 
 ### D. Administrátorský tok
 Dashboard s metrikami (příjmy, vytíženost), master kalendář se jmény lektorů, správa profilů, rezervací a událostí. Při kolizi skupinové události s rezervací lektora se otevře modál pro přesun (Reschedule).
@@ -158,7 +166,9 @@ Administrátorský dashboard obsahuje dedikované analytické a kontrolní modul
 - `status`: `created` | `awaiting_payment` | `deferred_payment` | `paid` | `cancelled` | `completed` | `refunded`.
 - `paymentMethod`: `invoice` | `qr` | `online`.
 - `price` — cena pronájmu v Kč.
-- `equipment`: `table` (Lehátko) | `futon` — volitelné vybavení místnosti.
+- `bookingType` — `'individual' | 'group_event'` (rozlišení individuální lekce vs. samoobslužné skupinové akce v M2).
+- `serviceName` — volitelný název skupinové akce nebo služby.
+- `equipment`: `table` (Lehátko) | `futon` | `none` (Volný sál) — volitelné vybavení / příprava místnosti.
 - `clientName` / `clientEmail` / `clientPhone` — kontakt na klienta (CRM).
 - `paymentId` — ID platby v GoPay (párování, refundace).
 - `receiptNumber`, `extensionReceiptNumber` — automaticky vystavená čísla účetních dokladů (`CU-YYYY-<paymentId>`) při zaplacení rezervace / doplatku prodloužení.
@@ -192,6 +202,7 @@ E-maily posílá backend přes `nodemailer` / `Resend` (`sendEmail()` v `server.
 - `generateAdminEventRegistrationNotificationEmail(registration, event, paymentState, baseUrl)` — okamžitá notifikace pro administrátorku Evu o nové registraci či platbě na skupinovou akci.
 - `generateAdminEventCancellationNotificationEmail(registration, event, reason, baseUrl)` — notifikace pro správce o stornu registrace na skupinovou akci a uvolnění kapacity.
 - `generateAdminPaymentReceiptEmail(params)` — automatická účetní kopie dokladu (`CU-...`) nebo opravného dokladu při refundaci/zkrácení (`OD-...`) pro administrátorku Evu.
+- `generateAdminSelfServiceGroupEventEmail(booking, statusLabel)` — upozornění pro Evu při samoobslužné rezervaci skupinové akce v M2 lektorem/hostem.
 - `generateAdminDailySummaryEmail(newBookings, cancelledBookings, periodLabel)` — denní souhrn vytvořených a zrušených rezervací.
 
 Všechny e-maily mají jednotnou značkovou hlavičku s logem (`LOGO_URL = https://rezervace.centrumunity.cz/logo.png`), přehledný tabulkový detail a patičku s kontaktem.
@@ -320,13 +331,14 @@ Cílem je kontejnerové prostředí (např. Google Cloud Run):
 - **Automatická testovací sada (`npm test`):**
   - Implementováno v `scripts/test_cancellation_and_reschedule.ts`.
   - Spouští se příkazem `npm test`.
-  - Obsahuje **30 automatických unit a integračních testů**:
+  - Obsahuje **34 automatických unit a integračních testů**:
     1. *Storno pásma, přechodné pravidlo a admin výjimka:* Testování chování před 1. 11. 2026 (> 24 h = 100 % refund), od 1. 11. 2026 (> 7 dní = 100 % refund / 0 % poplatek, 24 h – 7 dní = 50 % refund / 50 % poplatek, < 24 h = 0 % refund / 100 % poplatek) i 100% vrácení při zrušení administrátorkou Evou bez ohledu na čas.
     2. *Garance 1× bezplatného přesunu:* Povolení 1. přesunu lektorem (`rescheduleCount = 0`), uzamčení dalších samoobslužných přesunů (`rescheduleCount = 1`) a neomezené právo administrátorky Evy.
     3. *Kolizní ochrana při přesunu:* Detekce kolizí s obsazeným slotem, dodržení 60minutové hygienické pauzy při střídání lektorů a povolení přesunu na bezpečný slot.
     4. *E-mailové šablony:* Ověření textu nových storno podmínek i garance přesunu v potvrzovacím e-mailu a přesného finančního rozpisu v e-mailu o stornu i admin výjimce.
     5. *Zkracování rezervací s refundací rozdílu:* Přepočet rozdílu ceny po zkrácení délky lekce správcem a ověření e-mailu o vrácení rozdílu.
-    6. *Účetní doklady a opravné doklady:* Deterministické číslování `CU-YYYY-paymentId` / `OD-YYYY-paymentId`, přítomnost údajů dodavatele (IČO `73750565`), vynechání dokladu u `0 Kč` rezervací správce, doplatky prodloužení, skupinové akce i opravné doklady při vratkách.
+    6. *Účetní doklady a opravné doklady:* Deterministické číslování `CU-YYYY-paymentId` / `OD-YYYY-paymentId`, přítomnost údajů dodavatele (IČO `73750565`, Neplátce DPH), vynechání dokladu u `0 Kč` rezervací správce, doplatky prodloužení, skupinové akce i opravné doklady při vratkách.
+    7. *Ceník 2027 dle data objednávky a samoobslužné skupinové akce:* Ověření přepnutí sazeb (`350 Kč/h` / `1 700 Kč` do `31. 12. 2026` vs. `400 Kč/h` / `1 800 Kč` od `1. 1. 2027`), zachování původního tarifu u prosincových objednávek a zobrazení skupinových akcí v e-mailech a účetní knize.
 - **Manuální checklist:** přihlášení (platný/neplatný PIN), vytvoření rezervace (blokace slotu), skloňované oslovení v potvrzení, vybavení v e-mailu, test SMTP přes `/api/test-email`, storno po vypršení 24 h, audit přesunů a detekce podezřelých storen, admin rezervace zdarma, reset dat.
 
 ## 12. Analytika a oddělení Google Analytics (GA4)

@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
-import { checkBookingCollision, calculateRentalPrice } from '../utils/scheduler';
-import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail, generateExtensionConfirmationEmail, generateAdminPaymentReceiptEmail, generateEventRegistrationConfirmationEmail } from '../utils/emailTemplates';
+import { checkBookingCollision, calculateRentalPrice, isNewPricingActive, getRentalRates } from '../utils/scheduler';
+import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail, generateExtensionConfirmationEmail, generateAdminPaymentReceiptEmail, generateEventRegistrationConfirmationEmail, generateAdminSelfServiceGroupEventEmail } from '../utils/emailTemplates';
 import { formatReceiptNumber, formatRefundReceiptNumber, buildAccountingReceiptLedger } from '../utils/receipts';
 import { Booking, EventRegistration, GroupEvent } from '../types';
 
@@ -665,6 +665,83 @@ runTest('Měsíční účetní kniha dokladů přesně páruje příjmy, prodlou
   assert.ok(ledger.some(e => e.receiptNumber === 'CU-2026-3002' && e.amountCzk === 175));
   assert.ok(ledger.some(e => e.receiptNumber === 'OD-2026-3003' && e.amountCzk === -350));
   assert.ok(ledger.some(e => e.receiptNumber === 'OD-2026-3004' && e.amountCzk === -175));
+});
+
+// ==========================================
+// 7. TESTY CENÍKU OD 1. 1. 2027 A SAMOOBSLUŽNÝCH SKUPINOVÝCH AKCÍ
+// ==========================================
+console.log('\n--- 7. Testy ceníku 2027 (dle createdAt) a skupinových akcí v kalendáři ---');
+
+runTest('Ceník do 31. 12. 2026 23:59:59 CET účtuje 350 Kč/h a 1 700 Kč/den i pro termíny v roce 2027', () => {
+  const dec31Late = '2026-12-31T23:59:59+01:00'; // 22:59:59 UTC
+  assert.strictEqual(isNewPricingActive(dec31Late), false);
+  assert.strictEqual(getRentalRates(dec31Late).room1, 350);
+  assert.strictEqual(calculateRentalPrice('filip', 60, 1, dec31Late), 350);
+  assert.strictEqual(calculateRentalPrice('filip', 90, 2, dec31Late), 525);
+  assert.strictEqual(calculateRentalPrice('guest', 720, 2, dec31Late), 1700);
+  assert.strictEqual(calculateRentalPrice('admin', 720, 2, dec31Late), 0);
+});
+
+runTest('Jednotný ceník od 1. 1. 2027 00:00:00 CET účtuje 400 Kč/h a 1 800 Kč/den pro M1 i M2', () => {
+  const jan1Midnight = '2027-01-01T00:00:00+01:00'; // 2026-12-31T23:00:00.000Z
+  assert.strictEqual(isNewPricingActive(jan1Midnight), true);
+  assert.strictEqual(getRentalRates(jan1Midnight).room1, 400);
+  assert.strictEqual(getRentalRates(jan1Midnight).room2, 400);
+  assert.strictEqual(calculateRentalPrice('filip', 60, 1, jan1Midnight), 400);
+  assert.strictEqual(calculateRentalPrice('filip', 90, 2, jan1Midnight), 600);
+  assert.strictEqual(calculateRentalPrice('guest', 120, 2, jan1Midnight), 800);
+  assert.strictEqual(calculateRentalPrice('guest', 720, 2, jan1Midnight), 1800);
+  assert.strictEqual(calculateRentalPrice('admin', 120, 2, jan1Midnight), 0);
+});
+
+runTest('Objednávka vytvořená v prosinci 2026 si drží sazbu 350 Kč/h i při pozdějším prodloužení/zkrácení', () => {
+  const createdIn2026 = '2026-12-20T14:00:00+01:00';
+  const orig60 = calculateRentalPrice('jana_p', 60, 2, createdIn2026);
+  const ext90 = calculateRentalPrice('jana_p', 90, 2, createdIn2026);
+  const short30 = calculateRentalPrice('jana_p', 30, 2, createdIn2026);
+  assert.strictEqual(orig60, 350);
+  assert.strictEqual(ext90 - orig60, 175);
+  assert.strictEqual(orig60 - short30, 175);
+});
+
+runTest('Samoobslužná skupinová akce (bookingType: group_event) se promítne do e-mailu, dokladu i upozornění pro Evu', () => {
+  const groupBooking: Booking = {
+    id: '2_2027-01-18_17:00',
+    bookedByUserId: 'jana_p',
+    bookedByName: 'Jana P.',
+    bookingType: 'group_event',
+    serviceName: 'Kakaová ceremonie',
+    equipment: 'none',
+    date: '2027-01-18',
+    time: '17:00',
+    durationMinutes: 180,
+    room: 2,
+    price: 1200,
+    status: 'paid',
+    paymentMethod: 'online',
+    paymentId: '3999000111',
+    paidAt: '2027-01-05T10:00:00Z',
+    createdAt: '2027-01-05T09:55:00Z'
+  };
+
+  const confHtml = generateConfirmationEmail(groupBooking, true);
+  assert.ok(confHtml.includes('Skupinová akce'), 'Potvrzení musí označit skupinovou akci.');
+  assert.ok(confHtml.includes('Kakaová ceremonie'), 'Potvrzení musí obsahovat název skupinové akce.');
+  assert.ok(confHtml.includes('CU-2027-3999000111'), 'Potvrzení musí obsahovat číslo dokladu z roku 2027.');
+
+  const evaAlertHtml = generateAdminSelfServiceGroupEventEmail(groupBooking, 'Zaplaceno online (GoPay)');
+  assert.ok(evaAlertHtml.includes('Kakaová ceremonie'), 'Upozornění pro Evu musí obsahovat název akce.');
+  assert.ok(evaAlertHtml.includes('Volný sál'), 'Upozornění pro Evu musí obsahovat přípravu sálu.');
+  assert.ok(evaAlertHtml.includes('1200 Kč'), 'Upozornění pro Evu musí obsahovat cenu pronájmu.');
+
+  const ledger = buildAccountingReceiptLedger({
+    bookings: [groupBooking],
+    eventRegistrations: [],
+    groupEvents: []
+  });
+  assert.strictEqual(ledger.length, 1);
+  assert.ok(ledger[0].categoryLabel.includes('Skupinová akce'));
+  assert.ok(ledger[0].subjectDescription.includes('Kakaová ceremonie'));
 });
 
 // ==========================================

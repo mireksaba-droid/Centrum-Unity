@@ -275,11 +275,14 @@ export function buildAccountingReceiptLedger(params: {
         ? b.originalDurationMinutes
         : (b.durationMinutes || 60);
 
+      const isGroupEventBooking = b.bookingType === 'group_event';
+      const groupTitleSuffix = isGroupEventBooking && b.serviceName && b.serviceName !== 'Skupinová akce' ? ` – ${b.serviceName}` : '';
+
       entries.push({
         id: `booking:${b.id}`,
         receiptNumber: baseReceiptNo,
         category: 'booking',
-        categoryLabel: 'Pronájem sálu',
+        categoryLabel: isGroupEventBooking ? 'Pronájem sálu – Skupinová akce' : 'Pronájem sálu',
         docTypeLabel: 'Doklad o úhradě',
         isRefund: false,
         issuedAtIso: baseIssuedIso,
@@ -290,7 +293,9 @@ export function buildAccountingReceiptLedger(params: {
         serviceDateCz,
         payerName,
         payerEmail,
-        subjectDescription: `Pronájem prostor (${roomLabel}) – ${serviceDateCz} v ${b.time}, ${baseDuration} min`,
+        subjectDescription: isGroupEventBooking
+          ? `Pronájem sálu – Skupinová akce${groupTitleSuffix} (${roomLabel}) – ${serviceDateCz} v ${b.time}, ${baseDuration} min`
+          : `Pronájem prostor (${roomLabel}) – ${serviceDateCz} v ${b.time}, ${baseDuration} min`,
         paymentMethodLabel: getBookingPaymentMethodLabel(b.paymentMethod, !!basePaymentId),
         paymentId: basePaymentId,
         amountCzk: Math.round(baseAmount),
