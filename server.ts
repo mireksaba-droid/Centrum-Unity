@@ -16,8 +16,8 @@ import { Booking } from "./types";
 import { PRACTITIONERS } from "./constants";
 import { calculateRentalPrice, checkBookingCollision } from "./utils/scheduler";
 import { calculateCancellationPolicy } from "./utils/cancellationPolicy";
-import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail, generateAdminPaymentReceiptEmail, generateAdminSelfServiceGroupEventEmail } from "./utils/emailTemplates";
-import { formatReceiptNumber, formatRefundReceiptNumber, resolveBookingPayerName } from "./utils/receipts";
+import { generatePaymentRequestEmail, generateConfirmationEmail, generateCancellationEmail, generateAdminDailySummaryEmail, generatePaymentReminderEmail, generateEventRegistrationConfirmationEmail, generateEventRegistrationCancellationEmail, generateAdminEventRegistrationNotificationEmail, generateAdminEventCancellationNotificationEmail, generateExtensionConfirmationEmail, generateShortenEmail, generateAdminSelfServiceGroupEventEmail } from "./utils/emailTemplates";
+import { formatReceiptNumber, resolveBookingPayerName } from "./utils/receipts";
 
 // Ošetření přechodných odpojení síťových soketů a gRPC streamů, aby nevedly k pádům procesu
 process.on("unhandledRejection", (reason: any) => {
@@ -1039,7 +1039,7 @@ async function startServer() {
         receiptNumber,
       });
 
-      // Send confirmation email + accounting receipt copy for admin
+      // Send confirmation email (with receipt) to client; admin downloads receipts from the system
       if (emailConfigured()) {
         const eventDoc = await getDoc(doc(db, "groupEvents", regData.eventId));
         if (eventDoc.exists()) {
@@ -1056,25 +1056,6 @@ async function startServer() {
               });
             } catch (e: any) {
               console.error("Chyba při odesílání manuálního potvrzení:", e.message);
-            }
-          }
-
-          const finalPrice = typeof regData.ticketTypePrice === "number"
-            ? regData.ticketTypePrice
-            : (typeof eventData.price === "number" ? eventData.price : (Number(eventData.price) || 0));
-
-          if (finalPrice > 0) {
-            try {
-              const adminEmail = await getAdminNotificationEmail();
-              if (adminEmail) {
-                await sendEmail({
-                  to: [adminEmail],
-                  subject: `[Doklad ${receiptNumber}] +${finalPrice} Kč – ${regData.clientName || 'Účastník'} (${eventData.title})`,
-                  html: generateAdminEventRegistrationNotificationEmail(updatedReg, eventData, 'paid', APP_BASE_URL, receiptMeta)
-                });
-              }
-            } catch (e: any) {
-              console.error("Chyba při odesílání účetního dokladu administrátorce:", e.message);
             }
           }
         }
@@ -1789,39 +1770,7 @@ async function startServer() {
           }
 
           await updateDoc(b.ref, updateData);
-
-          if (returnedCzk > 0 && emailConfigured()) {
-            try {
-              const adminEmail = await getAdminNotificationEmail();
-              if (adminEmail) {
-                const refundIssuedAt = updateData.cancelledAt || new Date().toISOString();
-                const refundReceiptNo = formatRefundReceiptNumber({
-                  paymentId: cleanPaymentId,
-                  fallbackId: paymentBookingId,
-                  dateIso: refundIssuedAt,
-                });
-                const updatedBooking = { ...b.data, ...updateData, id: paymentBookingId };
-                await sendEmail({
-                  to: [adminEmail],
-                  subject: `[Opravný doklad ${refundReceiptNo}] -${returnedCzk} Kč – ${resolveBookingPayerName(updatedBooking)}`,
-                  html: generateAdminPaymentReceiptEmail({
-                    type: 'refund',
-                    booking: updatedBooking,
-                    amountCzk: returnedCzk,
-                    receiptNumber: refundReceiptNo,
-                    paymentId: cleanPaymentId,
-                    issuedAtIso: refundIssuedAt,
-                    reason: adminCancelling
-                      ? 'Zrušeno administrátorkou (100 % vratka)'
-                      : `Storno poplatek ${policyFeePercentage} % (vráceno ${policyRefundPercentage} %)`,
-                    isManualRefund: manualRefundFallback,
-                  }),
-                });
-              }
-            } catch (mailErr: any) {
-              console.warn("Admin refund receipt email error:", mailErr?.message || mailErr);
-            }
-          }
+          // Opravný doklad je evidován v administraci (záložka Doklady), administrátorce se e-mailem neposílá.
         }
       }
 
@@ -1972,7 +1921,7 @@ async function startServer() {
 
       await updateDoc(booking.ref, updateData);
 
-      // Odeslání e-mailu lektorovi + opravný doklad administrátorce při vratce > 0
+      // Odeslání e-mailu lektorovi (opravný doklad je k dispozici v administraci v záložce Doklady)
       if (emailConfigured()) {
         try {
           const recipients = await recipientsFor(bData);
@@ -1985,38 +1934,6 @@ async function startServer() {
           }
         } catch (e: any) {
           console.warn("E-mail notification for shortened booking failed:", e);
-        }
-
-        if (refundCzk > 0) {
-          try {
-            const adminEmail = await getAdminNotificationEmail();
-            if (adminEmail) {
-              const shortenIssuedAt = updateData.shortenedAt || new Date().toISOString();
-              const shortenPayId = bData.paymentId ? String(bData.paymentId) : undefined;
-              const refundReceiptNo = formatRefundReceiptNumber({
-                paymentId: shortenPayId,
-                fallbackId: `${booking.ref.id}-SHORT`,
-                dateIso: shortenIssuedAt,
-              });
-              const updatedBooking = { ...bData, durationMinutes: newDurationMinutes, price: newPrice, id: booking.ref.id };
-              await sendEmail({
-                to: [adminEmail],
-                subject: `[Opravný doklad ${refundReceiptNo}] -${refundCzk} Kč – ${resolveBookingPayerName(updatedBooking)} (Zkrácení)`,
-                html: generateAdminPaymentReceiptEmail({
-                  type: 'refund',
-                  booking: updatedBooking,
-                  amountCzk: refundCzk,
-                  receiptNumber: refundReceiptNo,
-                  paymentId: shortenPayId,
-                  issuedAtIso: shortenIssuedAt,
-                  reason: `Zkrácení lekce z ${currentDuration} na ${newDurationMinutes} min`,
-                  isManualRefund: manualRefundFallback,
-                }),
-              });
-            }
-          } catch (mailErr: any) {
-            console.warn("Admin shorten receipt email error:", mailErr?.message || mailErr);
-          }
         }
       }
 
@@ -2180,9 +2097,6 @@ async function startServer() {
               dateIso: regData.paidAt,
             });
             const receiptMeta = { receiptNumber, paymentId: String(id), paidAt: regData.paidAt };
-            const paidAmountCzk = typeof regData.ticketTypePrice === "number"
-              ? regData.ticketTypePrice
-              : (typeof eventData.price === "number" ? eventData.price : (Number(eventData.price) || (Number(paymentStatus.amount) / 100) || 0));
 
             const recipients = [regData.clientEmail].filter(Boolean);
             if (recipients.length) {
@@ -2193,19 +2107,7 @@ async function startServer() {
               });
               console.log(`Event registration confirmation email sent to ${recipients.join(', ')}`);
             }
-
-            // Odeslání notifikace + kopie účetního dokladu o zaplacení administrátorce (Eva)
-            const adminEmail = await getAdminNotificationEmail();
-            if (adminEmail) {
-              await sendEmail({
-                to: [adminEmail],
-                subject: paidAmountCzk > 0
-                  ? `[Doklad ${receiptNumber}] +${paidAmountCzk} Kč – ${regData.clientName || 'Účastník'} (${eventData.title})`
-                  : `Platba přijata: ${eventData.title} (${regData.clientName || 'Účastník'})`,
-                html: generateAdminEventRegistrationNotificationEmail(regData, eventData, 'paid', APP_BASE_URL, receiptMeta)
-              });
-              console.log(`Admin payment notification sent to ${adminEmail}`);
-            }
+            // E-mail o platbě/doklad administrátorce neposíláme – doklady jsou ke stažení v administraci.
           }
         } catch (e: any) {
           console.error("Failed to send event registration confirmation/admin email:", e.message);
@@ -2369,30 +2271,7 @@ async function startServer() {
             });
             console.log(`Extension confirmation email sent to ${recipients.join(', ')} for booking ${bookingId}`);
           }
-
-          if (extAmountCzk > 0) {
-            try {
-              const adminEmail = await getAdminNotificationEmail();
-              if (adminEmail) {
-                const fullBooking = { ...bookingData, id: bookingId };
-                await sendEmail({
-                  to: [adminEmail],
-                  subject: `[Doklad ${receiptNumber}] +${extAmountCzk} Kč – ${resolveBookingPayerName(fullBooking)} (Prodloužení)`,
-                  html: generateAdminPaymentReceiptEmail({
-                    type: 'extension',
-                    booking: fullBooking,
-                    amountCzk: extAmountCzk,
-                    receiptNumber,
-                    paymentId: String(id),
-                    issuedAtIso: receiptMeta.paidAt,
-                    extraMinutes: extraMinutesSent,
-                  }),
-                });
-              }
-            } catch (adminMailErr: any) {
-              console.error("Failed to send extension receipt email to admin:", adminMailErr.message);
-            }
-          }
+          // Kopii dokladu za prodloužení administrátorce neposíláme – je dostupná v administraci (záložka Doklady).
         } catch (e: any) {
           console.error("Failed to send extension confirmation email:", e.message);
         }
@@ -2478,7 +2357,6 @@ async function startServer() {
       try {
         const finalDoc = await getDoc(bookingRef!);
         const bookingData = finalDoc.data() as any;
-        const paidCzk = Number(bookingData.price) || (Number(paymentStatus.amount) / 100) || 0;
         const receiptNumber = bookingData.receiptNumber || formatReceiptNumber({
           paymentId: String(id),
           fallbackId: bookingId,
@@ -2501,29 +2379,7 @@ async function startServer() {
         } else {
           console.log(`Booking ${bookingId} zaplacena, ale bez příjemce (klient ani lektor nemá e-mail) - potvrzení neodesláno.`);
         }
-
-        if (paidCzk > 0) {
-          try {
-            const adminEmail = await getAdminNotificationEmail();
-            if (adminEmail) {
-              const fullBooking = { ...bookingData, id: bookingId };
-              await sendEmail({
-                to: [adminEmail],
-                subject: `[Doklad ${receiptNumber}] +${paidCzk} Kč – ${resolveBookingPayerName(fullBooking)} (M${bookingData.room || 1})`,
-                html: generateAdminPaymentReceiptEmail({
-                  type: 'booking',
-                  booking: fullBooking,
-                  amountCzk: paidCzk,
-                  receiptNumber,
-                  paymentId: String(id),
-                  issuedAtIso: bookingData.paidAt,
-                }),
-              });
-            }
-          } catch (adminMailErr: any) {
-            console.error("Failed to send booking receipt email to admin:", adminMailErr.message);
-          }
-        }
+        // Kopii dokladu o platbě administrátorce neposíláme – doklady jsou ke stažení v administraci (záložka Doklady).
 
         if (bookingData.bookingType === "group_event" && bookingData.bookedByUserId !== "admin") {
           try {
@@ -2950,38 +2806,7 @@ async function startServer() {
         } catch (e: any) { console.error("Guest cancel email error:", e.message); }
       }
 
-      if (emailConfigured() && refundAmountCzk > 0) {
-        try {
-          const adminEmail = await getAdminNotificationEmail();
-          if (adminEmail) {
-            const refundIssuedAt = updatedFields.cancelledAt || new Date().toISOString();
-            const refundReceiptNo = formatRefundReceiptNumber({
-              paymentId: data.paymentId,
-              fallbackId: bookingId,
-              dateIso: refundIssuedAt,
-            });
-            const updatedBooking = { ...data, ...updatedFields, id: bookingId };
-            await sendEmail({
-              to: [adminEmail],
-              subject: `[Opravný doklad ${refundReceiptNo}] -${refundAmountCzk} Kč – ${resolveBookingPayerName(updatedBooking)}`,
-              html: generateAdminPaymentReceiptEmail({
-                type: 'refund',
-                booking: updatedBooking,
-                amountCzk: refundAmountCzk,
-                receiptNumber: refundReceiptNo,
-                paymentId: data.paymentId ? String(data.paymentId) : undefined,
-                issuedAtIso: refundIssuedAt,
-                reason: cancellationFeeCzk > 0
-                  ? `Storno hostem (vráceno 50 %, storno poplatek ${cancellationFeeCzk} Kč)`
-                  : 'Storno hostem (> 7 dní předem, vráceno 100 %)',
-                isManualRefund: !!(data as any).manualRefundRequired,
-              }),
-            });
-          }
-        } catch (mailErr: any) {
-          console.warn("Guest cancel admin refund receipt error:", mailErr?.message || mailErr);
-        }
-      }
+      // Opravný doklad při stornu hostem je evidován v administraci (záložka Doklady), administrátorce se e-mailem neposílá.
 
       res.json({ success: true, message: refundMessage || "Rezervace byla zrušena." });
     } catch (error: any) {

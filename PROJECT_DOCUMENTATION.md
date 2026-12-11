@@ -208,17 +208,17 @@ E-maily posílá backend přes `nodemailer` / `Resend` (`sendEmail()` v `server.
 Všechny e-maily mají jednotnou značkovou hlavičku s logem (`LOGO_URL = https://rezervace.centrumunity.cz/logo.png`), přehledný tabulkový detail a patičku s kontaktem.
 
 ### Účetní doklady do e-mailu (EET / účetnictví, `utils/receipts.ts`)
-- Každá uhrazená položka s cenou **> 0 Kč** (rezervace sálu, prodloužení rezervace, registrace na skupinovou akci online i ručně označená jako zaplacená) automaticky vkládá do potvrzovacího e-mailu blok **Doklad o úhradě (účetní doklad)** s číslem `CU-YYYY-<paymentId>`, údaji dodavatele (*Eva Kadlecová – Centrum Unity, IČO: 73750565, Neplátce DPH*), odběratelem, českým časem úhrady (`Europe/Prague`), ID transakce GoPay a konečnou částkou.
+- Každá uhrazená položka s cenou **> 0 Kč** (rezervace sálu, prodloužení rezervace, registrace na skupinovou akci online i ručně označená jako zaplacená) automaticky vkládá do potvrzovacího e-mailu **plátci (lektorovi / klientovi)** blok **Doklad o úhradě (účetní doklad)** s číslem `CU-YYYY-<paymentId>`, údaji dodavatele (*Eva Kadlecová – Centrum Unity, IČO: 73750565, Neplátce DPH*), odběratelem, českým časem úhrady (`Europe/Prague`), ID transakce GoPay a konečnou částkou.
 - Bezplatné interní rezervace správkyně (`0 Kč`) doklad negenerují.
-- Administrátorce Evě automaticky chodí samostatná účetní kopie e-mailem se štítkem `[Doklad CU-...] +XXX Kč` při každé přijaté platbě a `[Opravný doklad OD-...] -XXX Kč` při každé vratce (`/api/refund`, `/api/guest-cancel`, `/api/shorten-booking`).
+- Administrátorce Evě se **e-maily o platbách ani kopie dokladů / opravných dokladů neposílají** — veškeré doklady má přehledně ke stažení přímo v systému.
 - **Měsíční přehled a export pro účetní v Administraci (Záložka „Doklady (Účetnictví)“):** V `AdminDashboard.tsx` je dostupný měsíční registr všech vydaných dokladů (`CU-...`) a opravných dokladů (`OD-...`) s výběrem měsíce, rozpisem příjmů, vratek a čistého obratu (GoPay vs. faktura/hotově), náhledem/tiskem jednotlivého dokladu a tlačítkem **„Stáhnout CSV pro účetní“** (`UTF-8 BOM`, `;`).
 
 ### Notifikace pro administrátorku Evu (`kadlecova-eva@seznam.cz`)
-Notifikace o skupinových akcích a kopie účetních dokladů jsou odesílány na e-mail administrátorky (určeno prioritou: `ADMIN_NOTIFICATION_EMAIL` z `.env` → e-mail v profilu `admin` z Firestore → výchozí `kadlecova-eva@seznam.cz`):
+Na e-mail administrátorky (určeno prioritou: `ADMIN_NOTIFICATION_EMAIL` z `.env` → e-mail v profilu `admin` z Firestore → výchozí `kadlecova-eva@seznam.cz`) chodí pouze provozní upozornění na akce (nikoliv e-maily o platbách a kopie dokladů):
 1. **Nová bezplatná registrace:** Odesílá se ihned při vytvoření registrace na bezplatnou akci (stav `free`).
 2. **Nová objednávka místa (placená akce):** Odesílá se ihned při vytvoření objednávky, když klient vstoupí na platební bránu (stav `awaiting_payment`).
-3. **Potvrzení o zaplacení + doklad:** Odesílá se při úspěšném uhrazení přes GoPay nebo ručním označení platby (včetně účetního dokladu pro pronájmy, prodloužení i skupinové akce).
-4. **Storno registrace / Opravný doklad:** Odesílá se při vypršení/stornu registrace na akci a při každém vrácení peněz přes GoPay či ruční vratku (`OD-...`).
+3. **Samoobslužná skupinová akce v M2:** Upozornění při rezervaci Velkého sálu pro skupinovou akci lektorem/hostem (kvůli přehledu a propagaci).
+4. **Storno registrace na akci:** Odesílá se při vypršení nebo stornu registrace na skupinovou akci.
 
 ### Testovací endpoint
 `POST /api/test-email` (jen admin) odešle ukázkový potvrzovací e-mail pro ověření SMTP. Tělo: `{ "to": "adresa" }` (nepovinné, jinak na `FROM_EMAIL`).
