@@ -56,7 +56,11 @@ const TermsPage: React.FC = () => {
                     </ul>
                     <div className="mt-4 p-3.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-stone-700">
                         <strong>Garance 1× bezplatného přesunu termínu (od 1. listopadu 2026):</strong><br/>
-                        U každé rezervace je nově umožněn jeden bezplatný přesun na jiný volný termín v rezervačním systému (až <strong>60 dní do budoucna</strong>). Pokud vám například onemocní klient, můžete ho bezplatně přeobjednat a rezervace vám nepropadne. Každou rezervaci lze bezplatně přesunout pouze 1×.
+                        U každé individuální rezervace je nově umožněn jeden bezplatný přesun na jiný volný termín v rezervačním systému (až <strong>60 dní do budoucna</strong>). Pokud vám například onemocní klient, můžete ho bezplatně přeobjednat a rezervace vám nepropadne. Každou rezervaci lze bezplatně přesunout pouze 1×.
+                    </div>
+                    <div className="mt-3 p-3.5 bg-indigo-50/80 border border-indigo-200/80 rounded-xl text-stone-700 text-xs">
+                        <strong>Skupinové akce (rezervace Velkého sálu):</strong><br/>
+                        Rezervaci skupinové akce není možné v systému samostatně zrušit ani bezplatně přesunout. Případné úpravy nebo storno řeší výhradně provozovatel studia (Eva).
                     </div>
                     <div className="mt-3 p-3.5 bg-blue-50/80 border border-blue-200/80 rounded-xl text-stone-700 text-xs">
                         <strong>Zrušení ze strany studia (ochrana lektora):</strong><br/>

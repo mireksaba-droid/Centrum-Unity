@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { useToast } from '../contexts/ToastContext';
 import { useStore } from '../store/useStore';
 import { checkBookingCollision, calculateRentalPrice, timeToMinutes, getRentalRates, isNewPricingActive } from '../utils/scheduler';
-import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
+import { calculateCancellationPolicy, isSelfServiceGroupEventLocked } from '../utils/cancellationPolicy';
 import { generateConfirmationEmail } from '../utils/emailTemplates';
 import { capitalizeName } from '../utils/vocative';
 import { formatLocalDate, parseLocalDate } from '../utils/dateUtils';
@@ -354,6 +354,11 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
 
     const handleConfirmCancel = async () => {
         if (!bookingToCancel) return;
+        const isAdminCancelling = currentUser.role === Role.ADMIN || currentUser.id === 'admin';
+        if (isSelfServiceGroupEventLocked(bookingToCancel, isAdminCancelling)) {
+            addToast('error', 'Skupinovou akci nelze zrušit', 'Rezervaci skupinové akce nelze samostatně zrušit. Kontaktujte prosím administrátorku Evu.');
+            return;
+        }
 
         // HOST ruší svoji rezervaci → ověření e-mailu na serveru (aby nemohl zrušit cizí hostovskou rezervaci)
         if (isGuest && bookingToCancel.bookedByUserId === 'guest') {
@@ -427,8 +432,12 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                 addToast('error', 'Chyba storna', friendlyMsg);
             }
         } else {
-            await onCancel(bookingToCancel.id);
-            addToast('success', 'Rezervace zrušena', 'Termín byl uvolněn.');
+            try {
+                await onCancel(bookingToCancel.id);
+                addToast('success', 'Rezervace zrušena', 'Termín byl uvolněn.');
+            } catch (err: any) {
+                addToast('error', 'Chyba storna', err.message || 'Nepodařilo se zrušit rezervaci.');
+            }
         }
         
         setIsProcessing(false);
@@ -1127,6 +1136,12 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                             <p className="text-xs text-indigo-900 leading-relaxed">
                                                 Termín se v kalendáři ostatním zobrazí jako <strong>Skupinová akce</strong> včetně požadované přípravy sálu (Volný sál / Futon / Lehátko). Eva obdrží automatické upozornění e-mailem (ráda pomůže s propagací a sdílením na Instagramu).
                                             </p>
+                                            <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-950">
+                                                <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                                                <span>
+                                                    <strong>Závazná rezervace:</strong> Skupinovou akci nelze v systému samostatně zrušit ani bezplatně přesunout. Pro úpravu nebo storno kontaktujte administrátorku Evu.
+                                                </span>
+                                            </div>
                                         </div>
                                     )}
                                 </div>
@@ -1417,11 +1432,12 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
             {bookingToCancel && (() => {
                 const isAdmin = currentUser.role === Role.ADMIN || bookingToCancel.bookedByUserId === 'admin' || currentUser.id === 'admin';
                 const isOwner = bookingToCancel.bookedByUserId === currentUser.id;
-                const canReschedule = (isAdmin || isOwner) && (isAdmin || (bookingToCancel.rescheduleCount || 0) < 1) && !['cancelled', 'refunded'].includes(bookingToCancel.status);
+                const isGroupEventLocked = isSelfServiceGroupEventLocked(bookingToCancel, isAdmin);
+                const canReschedule = (isAdmin || isOwner) && !isGroupEventLocked && (isAdmin || (bookingToCancel.rescheduleCount || 0) < 1) && !['cancelled', 'refunded'].includes(bookingToCancel.status);
                 const canShorten = isAdmin && bookingToCancel.durationMinutes > 30 && ['paid', 'awaiting_payment', 'deferred_payment'].includes(bookingToCancel.status);
                 const canExtend = bookingToCancel.status === 'paid';
-                const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price, new Date(), isAdmin);
-                const isTooLate = !isAdmin && policy.tier === 'full_fee';
+                const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price, new Date(), isAdmin, bookingToCancel.bookingType);
+                const isTooLate = !isAdmin && (isGroupEventLocked || policy.tier === 'full_fee');
 
                 return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
@@ -1650,7 +1666,17 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                             )}
 
                             {/* Informace o stornu a refundaci */}
-                            {bookingToCancel.paymentId ? (
+                            {isGroupEventLocked ? (
+                                <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs space-y-1.5">
+                                    <div className="font-bold text-indigo-950 flex items-center gap-2">
+                                        <Lock className="w-4 h-4 text-indigo-600 shrink-0" />
+                                        <span>Skupinovou akci nelze samostatně zrušit ani přesunout</span>
+                                    </div>
+                                    <p className="text-indigo-900 text-[11px] leading-relaxed">
+                                        Rezervace skupinové akce jsou pevné a v systému je není možné samostatně zrušit ani bezplatně přesunout. Pokud potřebujete termín výjimečně upravit nebo stornovat, kontaktujte prosím administrátorku Evu.
+                                    </p>
+                                </div>
+                            ) : bookingToCancel.paymentId ? (
                                 isAdmin ? (
                                     <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-xs space-y-1">
                                         <div className="font-bold text-blue-900 flex items-center justify-between">
@@ -1710,10 +1736,10 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                             )}
 
                             {/* Host musí ověřit vlastnictví zadáním e-mailu z rezervace */}
-                            {isGuest && bookingToCancel.bookedByUserId === 'guest' && (
+                            {isGuest && bookingToCancel.bookedByUserId === 'guest' && !isGroupEventLocked && (
                                 <div className="space-y-1">
                                     <label className="block text-xs font-bold text-stone-600">Pro zrušení zadejte e-mail z rezervace</label>
-                                    <input
+                                    <input 
                                         type="email"
                                         value={guestCancelEmail}
                                         onChange={e => setGuestCancelEmail(e.target.value)}
@@ -1737,19 +1763,21 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                 >
                                     Zavřít
                                 </Button>
-                                <Button
-                                    className={`flex-1 text-white font-bold shadow-xs ${
-                                        isTooLate ? 'bg-stone-300 hover:bg-stone-300 cursor-not-allowed opacity-50' : 'bg-red-600 hover:bg-red-700'
-                                    }`}
-                                    onClick={handleConfirmCancel}
-                                    disabled={isProcessing || isTooLate}
-                                >
-                                    {isProcessing ? (
-                                        <Loader2 className="w-4 h-4 animate-spin mx-auto" />
-                                    ) : (
-                                        isAdmin && bookingToCancel.paymentId ? 'Zrušit a vrátit 100 %' : 'Zrušit termín'
-                                    )}
-                                </Button>
+                                {!isGroupEventLocked && (
+                                    <Button
+                                        className={`flex-1 text-white font-bold shadow-xs ${
+                                            isTooLate ? 'bg-stone-300 hover:bg-stone-300 cursor-not-allowed opacity-50' : 'bg-red-600 hover:bg-red-700'
+                                        }`}
+                                        onClick={handleConfirmCancel}
+                                        disabled={isProcessing || isTooLate}
+                                    >
+                                        {isProcessing ? (
+                                            <Loader2 className="w-4 h-4 animate-spin mx-auto" />
+                                        ) : (
+                                            isAdmin && bookingToCancel.paymentId ? 'Zrušit a vrátit 100 %' : 'Zrušit termín'
+                                        )}
+                                    </Button>
+                                )}
                             </div>
 
                             {currentUser.role === Role.ADMIN && (

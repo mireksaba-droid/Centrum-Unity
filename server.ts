@@ -716,11 +716,29 @@ async function startServer() {
       const { id } = req.params;
       const data = req.body;
 
+      const bookingDoc = await getDoc(doc(db, "bookings", String(id)));
+      const current = bookingDoc.exists() ? (bookingDoc.data() as Booking) : null;
+
+      if (current && current.bookingType === "group_event" && !isAdmin(req)) {
+        const isAttemptedCancel =
+          (data.status === "cancelled" || data.status === "refunded") &&
+          !["payment_expired", "payment_cancelled", "payment_failed"].includes(String(data.cancellationReason || ""));
+        const isAttemptedReschedule =
+          Boolean(data.rescheduledAt) ||
+          (data.date && data.date !== current.date) ||
+          (data.time && data.time !== current.time) ||
+          (data.room && Number(data.room) !== Number(current.room));
+
+        if (isAttemptedCancel || isAttemptedReschedule) {
+          return res.status(403).json({
+            error: "Rezervaci skupinové akce nelze samostatně zrušit ani přesunout. Pro úpravu nebo storno kontaktujte administrátorku Evu."
+          });
+        }
+      }
+
       // Pokud se mění časové parametry (např. přesun termínu), ověříme kolize
       if (data.date || data.time || data.room || data.durationMinutes) {
-        const bookingDoc = await getDoc(doc(db, "bookings", String(id)));
-        if (bookingDoc.exists()) {
-          const current = bookingDoc.data() as Booking;
+        if (current) {
           const targetDate = data.date || current.date;
           const targetTime = data.time || current.time;
           const targetRoom = Number(data.room || current.room) as 1 | 2;
@@ -766,6 +784,17 @@ async function startServer() {
   app.delete("/api/bookings/:id", requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const { id } = req.params;
+      if (!isAdmin(req)) {
+        const bookingSnap = await getDoc(doc(db, "bookings", String(id)));
+        if (bookingSnap.exists()) {
+          const existing = bookingSnap.data() as Booking;
+          if (existing.bookingType === "group_event" && existing.status !== "awaiting_payment") {
+            return res.status(403).json({
+              error: "Rezervaci skupinové akce nelze samostatně zrušit. Pro úpravu nebo storno kontaktujte administrátorku Evu."
+            });
+          }
+        }
+      }
       
       await deleteDoc(doc(db, "bookings", String(id)));
       res.json({ success: true });
@@ -1630,9 +1659,11 @@ async function startServer() {
       // Ověření vlastnictví: přes uživatele z platby NEBO přes autora rezervace (spolehlivější),
       // plus admin má vždy přístup.
       let bookingOwnerId = "";
+      let bookingData: any = null;
       if (paymentBookingId) {
         const b = await loadBooking(paymentBookingId);
         if (b) {
+          bookingData = b.data;
           bookingOwnerId = b.data.bookedByUserId || "";
           if (!resDate) resDate = b.data.date || "";
           if (!resTime) resTime = b.data.time || "";
@@ -1642,6 +1673,12 @@ async function startServer() {
       const isOwner = !!req.user?.id && (req.user.id === paymentUserId || req.user.id === bookingOwnerId);
       if (!isOwner && !isAdmin(req)) {
         return res.status(403).json({ error: "Access denied. You can only refund your own payments." });
+      }
+
+      if (!isAdmin(req) && bookingData?.bookingType === "group_event") {
+        return res.status(403).json({
+          error: "Rezervaci skupinové akce nelze samostatně zrušit. Pro zrušení nebo úpravu kontaktujte administrátorku Evu."
+        });
       }
 
       // Only refund if payment was actually PAID
@@ -2713,6 +2750,11 @@ async function startServer() {
       }
       if (data.status === 'cancelled' || data.status === 'refunded') {
         return res.json({ success: true, message: "Rezervace už byla zrušena." });
+      }
+      if (data.bookingType === 'group_event') {
+        return res.status(403).json({
+          error: "Rezervaci skupinové akce nelze samostatně zrušit ani přesunout. Pro úpravu nebo storno kontaktujte administrátorku Evu."
+        });
       }
 
       // Výpočet storno podmínek:

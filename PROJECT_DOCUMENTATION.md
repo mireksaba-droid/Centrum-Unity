@@ -100,6 +100,7 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
    - Pokud lektorovi náhle onemocní klient, má u každé aktivní rezervace garantovanou možnost **1× bezplatně přesunout** rezervaci na jiný volný termín v systému, aniž by mu propadly peníze.
    - Rezervace eviduje pole `rescheduleCount` (po prvním přesunu lektorem se zvýší na `1`), `rescheduledBy` (`'practitioner' | 'admin'`), `rescheduledAt`, `originalDate`, `originalTime` a `rescheduleReason`.
    - Po vyčerpání 1 samoobslužného přesunu se tlačítko v `PractitionerDashboard` uzamkne (`Přesunuto (1/1)`).
+   - **Výjimka pro samoobslužné skupinové akce (`bookingType: 'group_event'`):** Pro tyto rezervace je samoobslužné storno i 1× bezplatný přesun vypnutý (`isSelfServiceGroupEventLocked` na klientovi i kontrola na serveru v `/api/refund`, `/api/guest-cancel`, `PUT/DELETE /api/bookings/:id`) – upravit nebo zrušit je může pouze administrátorka Eva.
    - Administrátor (Eva) má neomezené právo přesouvat rezervace kdykoliv bez uzamčení.
    - **Časový horizont přesunu:** Výběr nového data v modálu přesunu nabízí termíny na následujících **60 dní (cca 2 měsíce)** dopředu ode dneška.
    - Při přesunu se vždy striktně ověřuje dostupnost nového slotu včetně povinných hygienických pauz na úklid (30 min stejný lektor / 60 min střídání).
@@ -114,6 +115,7 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
    - Při rezervaci **Velkého sálu (Místnost 2)** v `StudioSchedule.tsx` může lektor či externista zvolit typ rezervace **„Skupinová akce“** (místo individuálního sezení 1-on-1), volitelně doplnit název akce (`serviceName`) a zvolit přípravu sálu (*Volný sál*, *Lehátko*, *Futon*).
    - Platí stejná jednotná hodinová sazba jako pro individuální pronájmy (`350 Kč/h` do 31. 12. 2026, `400 Kč/h` pro objednávky od 1. 1. 2027).
    - V kalendáři ostatních lektorů i v ICS feedech se termín jasně zobrazuje jako **„Skupinová akce“** včetně požadované přípravy sálu, aby lektoři věděli, jak sál připravit/uklidit.
+   - **Závaznost bez možnosti samostatného storna a přesunu:** Lektor ani host nemůže samoobslužnou skupinovou akci sám zrušit ani bezplatně přesunout (blokováno v UI `StudioSchedule.tsx`, `PractitionerDashboard.tsx`, `RescheduleModal.tsx`, ve store `useStore.ts` i na serveru). Stornovat nebo přesunout ji může pouze administrátorka Eva; prodloužení a změna přípravy sálu zůstávají lektorovi dostupné.
    - Po potvrzení/zaplacení akce automaticky odejde upozornění správkyni Evě (`generateAdminSelfServiceGroupEventEmail`), aby o akci věděla a mohla pomoci s propagací na Instagramu.
 2. **Veřejné skupinové události s prodejem vstupenek (`GroupEvent`):**
    - Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou, cenou a volbou přípravy sálu (`equipment`). Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
@@ -192,7 +194,7 @@ Administrátorský dashboard obsahuje dedikované analytické a kontrolní modul
 
 ### Odesílání e-mailů (SMTP / Resend)
 E-maily posílá backend přes `nodemailer` / `Resend` (`sendEmail()` v `server.ts`). Endpoint `/api/send-email` (chráněný JWT) a interní volání v cronu/cleanupu a při registraci na události. Když e-mailové proměnné chybí, odeslání se jen zaloguje (mock). Šablony jsou v `utils/emailTemplates.ts`:
-- `generateConfirmationEmail(booking, isPaid)` — potvrzení individuální rezervace místnosti (řádek s vybavením, stav Zaplaceno/Faktura, oslovení ve 5. pádu, detailní přehled storno podmínek i garance 1× bezplatného přesunu).
+- `generateConfirmationEmail(booking, isPaid)` — potvrzení rezervace místnosti (řádek s vybavením, stav Zaplaceno/Faktura, oslovení ve 5. pádu, u individuálních rezervací detailní přehled storno podmínek i garance 1× bezplatného přesunu, u skupinových akcí upozornění na zákaz samostatného storna a přesunu).
 - `generateExtensionConfirmationEmail(booking, extraMinutes, diffPrice)` — potvrzení úspěšného prodloužení rezervace s novou délkou a uhrazeným doplatkem.
 - `generatePaymentRequestEmail(booking, baseUrl)` — výzva k platbě s odkazem na `/#/pay/:id`.
 - `generatePaymentReminderEmail(booking, hoursLeft, baseUrl)` — připomínka platby před vypršením 24h lhůty.
@@ -201,7 +203,7 @@ E-maily posílá backend přes `nodemailer` / `Resend` (`sendEmail()` v `server.
 - `generateEventRegistrationCancellationEmail(registration, event, reason)` — storno registrace na akci pro klienta (např. při vypršení platebního limitu).
 - `generateAdminEventRegistrationNotificationEmail(registration, event, paymentState, baseUrl)` — okamžitá notifikace pro administrátorku Evu o nové registraci či platbě na skupinovou akci.
 - `generateAdminEventCancellationNotificationEmail(registration, event, reason, baseUrl)` — notifikace pro správce o stornu registrace na skupinovou akci a uvolnění kapacity.
-- `generateAdminPaymentReceiptEmail(params)` — automatická účetní kopie dokladu (`CU-...`) nebo opravného dokladu při refundaci/zkrácení (`OD-...`) pro administrátorku Evu.
+- `generateAdminPaymentReceiptEmail(params)` — šablona kopie dokladu (`CU-...` / `OD-...`) v `utils/emailTemplates.ts` (automatické zasílání Evě je vypnuto; Eva doklady stahuje v Adminu).
 - `generateAdminSelfServiceGroupEventEmail(booking, statusLabel)` — upozornění pro Evu při samoobslužné rezervaci skupinové akce v M2 lektorem/hostem.
 - `generateAdminDailySummaryEmail(newBookings, cancelledBookings, periodLabel)` — denní souhrn vytvořených a zrušených rezervací.
 
@@ -262,7 +264,7 @@ Konfigurace je v `firebase-applet-config.json`. Klient i server používají web
   - Všechny částky pro GoPay API se striktně převádějí na haléře (`amount * 100`).
 
 ### Obchodní podmínky, souhlas před platbou a autorská práva
-- **Stránka podmínek (`/obchodni-podminky`, `TermsPage.tsx`):** Obsahuje 3-pásmová storno pravidla od 1. 11. 2026, garanci 1× bezplatného přesunu až 60 dní dopředu, ochranu lektora (100% vrácení při zrušení správcem) i ustanovení o autorských právech k softwaru.
+- **Stránka podmínek (`/obchodni-podminky`, `TermsPage.tsx`):** Obsahuje 3-pásmová storno pravidla od 1. 11. 2026, garanci 1× bezplatného přesunu až 60 dní dopředu (u individuálních rezervací), zákaz samostatného storna a přesunu u samoobslužných skupinových akcí, ochranu lektora (100% vrácení při zrušení správcem), údaj o tom, že provozovatel není plátcem DPH, i ustanovení o autorských právech k softwaru.
 - **Souhlas při platbě:** Přímé prokliky na storno podmínky jsou zobrazeny přímo před tlačítkem platby v `StudioSchedule.tsx` i na stránce `PaymentPage.tsx`.
 - **Autorská práva (Copyright):** Označení autora **Miroslav Sába (© 2026)** je uvedeno v patičce (`Footer.tsx`), na přihlašovací obrazovce (`Login.tsx`), v obchodních podmínkách (`TermsPage.tsx`), v HTML meta hlavičce (`index.html`) i v této dokumentaci.
 
@@ -331,14 +333,14 @@ Cílem je kontejnerové prostředí (např. Google Cloud Run):
 - **Automatická testovací sada (`npm test`):**
   - Implementováno v `scripts/test_cancellation_and_reschedule.ts`.
   - Spouští se příkazem `npm test`.
-  - Obsahuje **34 automatických unit a integračních testů**:
+  - Obsahuje **35 automatických unit a integračních testů**:
     1. *Storno pásma, přechodné pravidlo a admin výjimka:* Testování chování před 1. 11. 2026 (> 24 h = 100 % refund), od 1. 11. 2026 (> 7 dní = 100 % refund / 0 % poplatek, 24 h – 7 dní = 50 % refund / 50 % poplatek, < 24 h = 0 % refund / 100 % poplatek) i 100% vrácení při zrušení administrátorkou Evou bez ohledu na čas.
     2. *Garance 1× bezplatného přesunu:* Povolení 1. přesunu lektorem (`rescheduleCount = 0`), uzamčení dalších samoobslužných přesunů (`rescheduleCount = 1`) a neomezené právo administrátorky Evy.
     3. *Kolizní ochrana při přesunu:* Detekce kolizí s obsazeným slotem, dodržení 60minutové hygienické pauzy při střídání lektorů a povolení přesunu na bezpečný slot.
     4. *E-mailové šablony:* Ověření textu nových storno podmínek i garance přesunu v potvrzovacím e-mailu a přesného finančního rozpisu v e-mailu o stornu i admin výjimce.
     5. *Zkracování rezervací s refundací rozdílu:* Přepočet rozdílu ceny po zkrácení délky lekce správcem a ověření e-mailu o vrácení rozdílu.
     6. *Účetní doklady a opravné doklady:* Deterministické číslování `CU-YYYY-paymentId` / `OD-YYYY-paymentId`, přítomnost údajů dodavatele (IČO `73750565`, Neplátce DPH), vynechání dokladu u `0 Kč` rezervací správce, doplatky prodloužení, skupinové akce i opravné doklady při vratkách.
-    7. *Ceník 2027 dle data objednávky a samoobslužné skupinové akce:* Ověření přepnutí sazeb (`350 Kč/h` / `1 700 Kč` do `31. 12. 2026` vs. `400 Kč/h` / `1 800 Kč` od `1. 1. 2027`), zachování původního tarifu u prosincových objednávek a zobrazení skupinových akcí v e-mailech a účetní knize.
+    7. *Ceník 2027 dle data objednávky a samoobslužné skupinové akce:* Ověření přepnutí sazeb (`350 Kč/h` / `1 700 Kč` do `31. 12. 2026` vs. `400 Kč/h` / `1 800 Kč` od `1. 1. 2027`), zachování původního tarifu u prosincových objednávek, zobrazení skupinových akcí v e-mailech a účetní knize i zákaz jejich samostatného storna a přesunu pro lektory/hosty (povoleno jen pro Evu / admina).
 - **Manuální checklist:** přihlášení (platný/neplatný PIN), vytvoření rezervace (blokace slotu), skloňované oslovení v potvrzení, vybavení v e-mailu, test SMTP přes `/api/test-email`, storno po vypršení 24 h, audit přesunů a detekce podezřelých storen, admin rezervace zdarma, reset dat.
 
 ## 12. Analytika a oddělení Google Analytics (GA4)

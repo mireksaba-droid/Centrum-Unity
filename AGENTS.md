@@ -62,12 +62,14 @@
       - Logika výpočtu je centralizována v `utils/cancellationPolicy.ts` a uplatňuje se na backendu (`/api/refund`, `/api/guest-cancel`), v e-mailech i v lektorském dashboardu.
       - **Výjimka pro zrušení správcem (Eva / admin override):** Pokud rezervaci lektora zruší administrátorka Eva (ze strany studia, např. havárie, údržba, provozní důvody), lektor za to nenese vinu. Bez ohledu na čas (i kdyby to bylo 2 hodiny či 10 minut před začátkem) se lektorovi **vždy vrací 100 % zaplacené částky** (storno poplatek 0 Kč). Vše se striktně audituje: `cancelledBy: 'admin'`, `cancelledByName: 'Eva (Administrátor)'`, `adminCancellationOverride: true`, `cancellationReason: 'cancelled_by_admin_full_refund'`, a lektorovi odejde vysvětlující e-mail o zrušení ze strany studia s nulovým storno poplatkem.
     - **Garance 1× bezplatného přesunu (přeobjednání při nemoci klienta):**
-      - Lektor má u každé aktivní rezervace možnost **1× bezplatně přesunout** rezervaci na jiný volný termín v systému (`rescheduleCount`).
+      - Lektor má u každé aktivní individuální rezervace možnost **1× bezplatně přesunout** rezervaci na jiný volný termín v systému (`rescheduleCount`).
       - Po prvním přesunu se počítadlo zvedne na `1` a další samoobslužný přesun je uzamčen. Další nestandardní úpravy může provést pouze správce (Eva).
+    - **Samoobslužné skupinové akce (`bookingType: 'group_event'`) nelze rušit ani přesouvat:**
+      - Pro rezervace typu `group_event` v M2 je samoobslužné storno i 1× bezplatný přesun pro lektory a hosty vypnutý (`isSelfServiceGroupEventLocked` v `utils/cancellationPolicy.ts`, blokace v UI, `useStore.ts` a na serveru v `/api/refund`, `/api/guest-cancel`, `PUT/DELETE /api/bookings/:id`). Zrušit nebo upravit je může pouze administrátorka Eva; prodloužení a změna vybavení sálu zůstávají povoleny.
     - **Audit a monitoring přesunů v reálném čase:**
       - V `AdminDashboard.tsx` je dedikovaná záložka „Audit přesunů“ s přehledem KPI, časovým předstihem a automatickou detekcí podezřelých storen (`🚨 ZRUŠENO PO PŘESUNU`). Zrušení správcem jsou označena zeleným odznakem `🛡️ ZRUŠENO SPRÁVCEM (100 %)` a nepovažují se za podezřelá.
     - **Automatické testy:**
-      - Běh testovací sady: `npm test` (`scripts/test_cancellation_and_reschedule.ts` – 25 testů pokrývajících storno pásma, spuštění od 1. 11., admin výjimky pro 100% refund, přesuny, zkrácení termínů s refundací rozdílu, kolize a e-maily).
+      - Běh testovací sady: `npm test` (`scripts/test_cancellation_and_reschedule.ts` – 35 testů pokrývajících storno pásma, spuštění od 1. 11., admin výjimky pro 100% refund, přesuny, zkrácení termínů s refundací rozdílu, ceník 2027, doklady, skupinové akce a zákaz jejich samostatného storna/přesunu).
 
 11. **Zkracování rezervací správcem (Eva) a vrácení rozdílu ceny:**
     - Administrátorka Eva má v kalendáři (`StudioSchedule.tsx`) i v tabulce rezervací (`AdminDashboard.tsx`) možnost zkrátit lekci lektora (minimální délka 30 min, po 30 min krocích).

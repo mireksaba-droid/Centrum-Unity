@@ -3,6 +3,7 @@ import { Booking } from '../types';
 import { GENERATED_TIMES } from '../constants';
 import { formatLocalDate, parseLocalDate } from '../utils/dateUtils';
 import { checkBookingCollision } from '../utils/scheduler';
+import { isSelfServiceGroupEventLocked } from '../utils/cancellationPolicy';
 import Button from './Button';
 import { AlertTriangle, Clock, Calendar as CalendarIcon, X, Check, Lock, ShieldAlert, Bed, Layers } from 'lucide-react';
 
@@ -30,6 +31,7 @@ const RescheduleModal: React.FC<RescheduleModalProps> = ({
 
   const isAdminBooking = booking.bookedByUserId === 'admin';
   const hasAlreadyRescheduled = isPractitionerSelfService && (booking.rescheduleCount || 0) >= 1;
+  const isGroupEventLocked = isPractitionerSelfService && isSelfServiceGroupEventLocked(booking, false);
 
   // Check collision for target date, time, and room
   const collision = useMemo(() => {
@@ -65,6 +67,10 @@ const RescheduleModal: React.FC<RescheduleModalProps> = ({
   }, [booking, isAdminBooking]);
 
   const handleSubmit = () => {
+      if (isGroupEventLocked) {
+          alert('Rezervaci skupinové akce nelze samostatně přesunout. Pro úpravu termínu kontaktujte administrátorku Evu.');
+          return;
+      }
       if (collision.hasCollision) {
           alert(`Tento termín v Místnosti ${newRoom} nelze vybrat: dochází ke kolizi s dříve vytvořenou rezervací. První vytvořená rezervace má přednostní právo.`);
           return;
@@ -99,10 +105,15 @@ const RescheduleModal: React.FC<RescheduleModalProps> = ({
             <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
                 {/* 1-time Practitioner Reschedule Info Banner */}
                 {isPractitionerSelfService && (
-                    <div className={`p-3.5 rounded-xl border flex items-start gap-3 ${hasAlreadyRescheduled ? 'bg-red-50 border-red-200 text-red-900' : 'bg-indigo-50 border-indigo-200 text-indigo-900'}`}>
-                        <Clock className={`w-5 h-5 shrink-0 mt-0.5 ${hasAlreadyRescheduled ? 'text-red-600' : 'text-indigo-600'}`} />
+                    <div className={`p-3.5 rounded-xl border flex items-start gap-3 ${(hasAlreadyRescheduled || isGroupEventLocked) ? 'bg-red-50 border-red-200 text-red-900' : 'bg-indigo-50 border-indigo-200 text-indigo-900'}`}>
+                        {isGroupEventLocked ? <Lock className="w-5 h-5 shrink-0 mt-0.5 text-red-600" /> : <Clock className={`w-5 h-5 shrink-0 mt-0.5 ${hasAlreadyRescheduled ? 'text-red-600' : 'text-indigo-600'}`} />}
                         <div className="text-xs leading-relaxed">
-                            {hasAlreadyRescheduled ? (
+                            {isGroupEventLocked ? (
+                                <>
+                                    <strong className="block font-bold text-sm text-red-800 mb-0.5">Skupinovou akci nelze samostatně přesunout</strong>
+                                    Rezervaci skupinové akce není možné v systému samostatně přesunout ani zrušit. Pro úpravu termínu kontaktujte administrátorku Evu.
+                                </>
+                            ) : hasAlreadyRescheduled ? (
                                 <>
                                     <strong className="block font-bold text-sm text-red-800 mb-0.5">Limit přesunů vyčerpán (1/1)</strong>
                                     Tuto rezervaci jste již jednou přesunuli. Každou rezervaci je povoleno bezplatně přesunout pouze 1×. Pro další změny prosím kontaktujte správkyni studia (Evu).
@@ -289,10 +300,10 @@ const RescheduleModal: React.FC<RescheduleModalProps> = ({
                 <Button variant="ghost" onClick={onClose} size="sm">Zpět</Button>
                 <Button 
                     onClick={handleSubmit} 
-                    disabled={collision.hasCollision || hasAlreadyRescheduled}
-                    className={collision.hasCollision || hasAlreadyRescheduled ? 'bg-stone-300 text-stone-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white font-bold'}
+                    disabled={collision.hasCollision || hasAlreadyRescheduled || isGroupEventLocked}
+                    className={collision.hasCollision || hasAlreadyRescheduled || isGroupEventLocked ? 'bg-stone-300 text-stone-500 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white font-bold'}
                 >
-                    {hasAlreadyRescheduled ? 'Již přesunuto (limit 1×)' : collision.hasCollision ? 'Nelze (Kolize)' : isPractitionerSelfService ? 'Potvrdit bezplatný přesun (1×)' : 'Potvrdit přesun'}
+                    {isGroupEventLocked ? 'Nelze přesunout (Skupinová akce)' : hasAlreadyRescheduled ? 'Již přesunuto (limit 1×)' : collision.hasCollision ? 'Nelze (Kolize)' : isPractitionerSelfService ? 'Potvrdit bezplatný přesun (1×)' : 'Potvrdit přesun'}
                 </Button>
             </div>
         </div>

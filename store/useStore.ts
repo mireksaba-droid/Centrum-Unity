@@ -258,6 +258,10 @@ export const useStore = create<AppState>()(
           return;
         }
 
+        if (!isAdmin && booking.bookingType === 'group_event') {
+          throw new Error("Rezervaci skupinové akce nelze samostatně zrušit. Pro zrušení nebo úpravu kontaktujte administrátorku Evu.");
+        }
+
         const cancelledAt = new Date().toISOString();
         const isPaid = booking.status === 'paid' || booking.status === 'completed';
 
@@ -410,6 +414,11 @@ export const useStore = create<AppState>()(
         const state = get();
         const b = state.bookings.find(b => b.id === bookingId);
         if (!b) return;
+
+        const isAdmin = state.currentUser?.role === Role.ADMIN;
+        if ((isPractitionerSelfService || !isAdmin) && b.bookingType === 'group_event') {
+          throw new Error("Rezervaci skupinové akce nelze samostatně přesunout. Pro úpravu termínu kontaktujte administrátorku Evu.");
+        }
 
         if (isPractitionerSelfService && (b.rescheduleCount || 0) >= 1) {
           throw new Error("Tuto rezervaci již není možné přesunout. Každou rezervaci je povoleno přesunout pouze 1×.");

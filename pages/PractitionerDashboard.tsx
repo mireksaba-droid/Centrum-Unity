@@ -12,7 +12,7 @@ import { useStore } from '../store/useStore';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, AreaChart, Area, PieChart, Pie, Legend } from 'recharts';
 import ExtendBookingModal from '../components/ExtendBookingModal';
 import RescheduleModal from '../components/RescheduleModal';
-import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
+import { calculateCancellationPolicy, isSelfServiceGroupEventLocked } from '../utils/cancellationPolicy';
 
 interface PractitionerDashboardProps {
   practitioners: Practitioner[];
@@ -392,8 +392,13 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
 
   const handleConfirmCancel = async () => {
         if (!bookingToCancel) return;
+        const isAdminUser = currentUser?.role === Role.ADMIN;
+        if (isSelfServiceGroupEventLocked(bookingToCancel, isAdminUser)) {
+            addToast('error', 'Skupinovou akci nelze zrušit', 'Rezervaci skupinové akce nelze samostatně zrušit. Kontaktujte prosím administrátorku Evu.');
+            return;
+        }
         setIsProcessing(true);
-        const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price);
+        const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price, new Date(), isAdminUser, bookingToCancel.bookingType);
 
         if (bookingToCancel.paymentId) {
             try {
@@ -749,51 +754,66 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
                                             )}
 
                                 {/* Action Buttons */}
-                                {!isCancelled && (
-                                    <div className="mt-4 flex gap-2 pt-3 border-t border-stone-100 flex-wrap">
-                                        <Button 
-                                            variant="outline" 
-                                            size="sm" 
-                                            className="flex-1 min-w-[100px] border-emerald-300 text-emerald-800 hover:bg-emerald-50 hover:border-emerald-400 font-semibold"
-                                            onClick={() => setBookingToExtend(booking)}
-                                            id={`extend-booking-btn-${booking.id}`}
-                                        >
-                                            <Clock className="w-3.5 h-3.5 mr-1 text-emerald-600" />
-                                            Prodloužit
-                                        </Button>
-                                        {(booking.rescheduleCount || 0) >= 1 ? (
+                                {!isCancelled && (() => {
+                                    const isGroupEventLocked = isSelfServiceGroupEventLocked(booking, currentUser?.role === Role.ADMIN);
+                                    return (
+                                    <div className="mt-4 pt-3 border-t border-stone-100 space-y-2">
+                                        <div className="flex gap-2 flex-wrap">
                                             <Button 
                                                 variant="outline" 
                                                 size="sm" 
-                                                disabled
-                                                className="flex-1 min-w-[100px] border-stone-200 text-stone-400 bg-stone-50 cursor-not-allowed font-medium"
-                                                title="Tato rezervace již byla 1× bezplatně přesunuta (limit byl vyčerpán)."
+                                                className="flex-1 min-w-[100px] border-emerald-300 text-emerald-800 hover:bg-emerald-50 hover:border-emerald-400 font-semibold"
+                                                onClick={() => setBookingToExtend(booking)}
+                                                id={`extend-booking-btn-${booking.id}`}
                                             >
-                                                <Clock className="w-3.5 h-3.5 mr-1 text-stone-400" />
-                                                Přesunuto (1/1)
+                                                <Clock className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                                                Prodloužit
                                             </Button>
-                                        ) : (
-                                            <Button 
-                                                variant="outline" 
-                                                size="sm" 
-                                                className="flex-1 min-w-[100px] border-indigo-200 text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 font-semibold"
-                                                onClick={() => setReschedulingBooking(booking)}
-                                                title="1× bezplatný přesun termínu při onemocnění klienta"
-                                            >
-                                                <Clock className="w-3.5 h-3.5 mr-1 text-indigo-600" />
-                                                Přesunout (1×)
-                                            </Button>
+                                            {!isGroupEventLocked && (
+                                                <>
+                                                    {(booking.rescheduleCount || 0) >= 1 ? (
+                                                        <Button 
+                                                            variant="outline" 
+                                                            size="sm" 
+                                                            disabled
+                                                            className="flex-1 min-w-[100px] border-stone-200 text-stone-400 bg-stone-50 cursor-not-allowed font-medium"
+                                                            title="Tato rezervace již byla 1× bezplatně přesunuta (limit byl vyčerpán)."
+                                                        >
+                                                            <Clock className="w-3.5 h-3.5 mr-1 text-stone-400" />
+                                                            Přesunuto (1/1)
+                                                        </Button>
+                                                    ) : (
+                                                        <Button 
+                                                            variant="outline" 
+                                                            size="sm" 
+                                                            className="flex-1 min-w-[100px] border-indigo-200 text-indigo-700 hover:bg-indigo-50 hover:border-indigo-300 font-semibold"
+                                                            onClick={() => setReschedulingBooking(booking)}
+                                                            title="1× bezplatný přesun termínu při onemocnění klienta"
+                                                        >
+                                                            <Clock className="w-3.5 h-3.5 mr-1 text-indigo-600" />
+                                                            Přesunout (1×)
+                                                        </Button>
+                                                    )}
+                                                    <Button 
+                                                        variant="outline" 
+                                                        size="sm" 
+                                                        className="flex-1 min-w-[80px] border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
+                                                        onClick={() => setBookingToCancel(booking)}
+                                                    >
+                                                        Storno
+                                                    </Button>
+                                                </>
+                                            )}
+                                        </div>
+                                        {isGroupEventLocked && (
+                                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                                                <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                                <span>Skupinovou akci nelze samostatně zrušit ani přesunout – pro úpravu kontaktujte administrátorku Evu.</span>
+                                            </div>
                                         )}
-                                        <Button 
-                                            variant="outline" 
-                                            size="sm" 
-                                            className="flex-1 min-w-[80px] border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
-                                            onClick={() => setBookingToCancel(booking)}
-                                        >
-                                            Storno
-                                        </Button>
                                     </div>
-                                )}
+                                    );
+                                })()}
                                         </div>
                                     </div>
                                 </div>
@@ -1002,21 +1022,31 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
       
       {/* Cancellation Modal */}
       {bookingToCancel && (() => {
-          const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price);
-          const hasFreeReschedule = (bookingToCancel.rescheduleCount || 0) < 1;
+          const isAdminUser = currentUser?.role === Role.ADMIN;
+          const isGroupEventLocked = isSelfServiceGroupEventLocked(bookingToCancel, isAdminUser);
+          const policy = calculateCancellationPolicy(bookingToCancel.date, bookingToCancel.time, bookingToCancel.price, new Date(), isAdminUser, bookingToCancel.bookingType);
+          const hasFreeReschedule = !isGroupEventLocked && (bookingToCancel.rescheduleCount || 0) < 1;
 
           return (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
               <div className="bg-white max-w-md w-full rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 border border-stone-200">
                   <div className="p-6 text-center">
-                      <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4 text-red-600">
-                          <X className="w-6 h-6" />
+                      <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 ${isGroupEventLocked ? 'bg-indigo-100 text-indigo-600' : 'bg-red-100 text-red-600'}`}>
+                          {isGroupEventLocked ? <Lock className="w-6 h-6" /> : <X className="w-6 h-6" />}
                       </div>
-                      <h3 className="text-xl font-bold font-heading mb-1 text-stone-900">Zrušit rezervaci</h3>
+                      <h3 className="text-xl font-bold font-heading mb-1 text-stone-900">
+                          {isGroupEventLocked ? 'Skupinovou akci nelze zrušit' : 'Zrušit rezervaci'}
+                      </h3>
                       <p className="text-xs text-stone-500 mb-4">
                           {formatLocalDate(bookingToCancel.date)} v {bookingToCancel.time} • Místnost {bookingToCancel.room} • {bookingToCancel.price} Kč
                       </p>
 
+                      {isGroupEventLocked ? (
+                          <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 text-left mb-5 text-xs text-indigo-900 leading-relaxed">
+                              Rezervaci skupinové akce není možné samostatně zrušit ani bezplatně přesunout. Pro případnou úpravu nebo storno kontaktujte prosím administrátorku Evu.
+                          </div>
+                      ) : (
+                      <>
                       {/* Storno pásmo & výpočet */}
                       <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 text-left mb-4 space-y-2.5">
                           <div className="flex items-center justify-between">
@@ -1070,6 +1100,8 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
                               </button>
                           </div>
                       )}
+                      </>
+                      )}
 
                       <div className="flex gap-2.5">
                           <Button 
@@ -1080,15 +1112,17 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
                           >
                               Zpět
                           </Button>
-                          <Button 
-                              className="flex-1 text-white bg-red-600 hover:bg-red-700 font-bold"
-                              onClick={handleConfirmCancel}
-                              disabled={isProcessing}
-                          >
-                              {isProcessing ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : (
-                                  policy.refundAmount > 0 ? `Zrušit (vrátit ${policy.refundAmount} Kč)` : 'Potvrdit storno'
-                              )}
-                          </Button>
+                          {!isGroupEventLocked && (
+                              <Button 
+                                  className="flex-1 text-white bg-red-600 hover:bg-red-700 font-bold"
+                                  onClick={handleConfirmCancel}
+                                  disabled={isProcessing}
+                              >
+                                  {isProcessing ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : (
+                                      policy.refundAmount > 0 ? `Zrušit (vrátit ${policy.refundAmount} Kč)` : 'Potvrdit storno'
+                                  )}
+                              </Button>
+                          )}
                       </div>
                   </div>
               </div>

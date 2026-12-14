@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { calculateCancellationPolicy } from '../utils/cancellationPolicy';
+import { calculateCancellationPolicy, isSelfServiceGroupEventLocked } from '../utils/cancellationPolicy';
 import { checkBookingCollision, calculateRentalPrice, isNewPricingActive, getRentalRates } from '../utils/scheduler';
 import { generateConfirmationEmail, generateCancellationEmail, generateShortenEmail, generateExtensionConfirmationEmail, generateAdminPaymentReceiptEmail, generateEventRegistrationConfirmationEmail, generateAdminSelfServiceGroupEventEmail } from '../utils/emailTemplates';
 import { formatReceiptNumber, formatRefundReceiptNumber, buildAccountingReceiptLedger } from '../utils/receipts';
@@ -728,6 +728,8 @@ runTest('Samoobslužná skupinová akce (bookingType: group_event) se promítne 
   assert.ok(confHtml.includes('Skupinová akce'), 'Potvrzení musí označit skupinovou akci.');
   assert.ok(confHtml.includes('Kakaová ceremonie'), 'Potvrzení musí obsahovat název skupinové akce.');
   assert.ok(confHtml.includes('CU-2027-3999000111'), 'Potvrzení musí obsahovat číslo dokladu z roku 2027.');
+  assert.ok(confHtml.includes('Storno podmínky – Skupinová akce'), 'Potvrzení skupinovky musí uvádět zákaz samostatného storna.');
+  assert.ok(!confHtml.includes('1× bezplatný přesun'), 'Potvrzení skupinovky nesmí nabízet 1× bezplatný přesun.');
 
   const evaAlertHtml = generateAdminSelfServiceGroupEventEmail(groupBooking, 'Zaplaceno online (GoPay)');
   assert.ok(evaAlertHtml.includes('Kakaová ceremonie'), 'Upozornění pro Evu musí obsahovat název akce.');
@@ -742,6 +744,39 @@ runTest('Samoobslužná skupinová akce (bookingType: group_event) se promítne 
   assert.strictEqual(ledger.length, 1);
   assert.ok(ledger[0].categoryLabel.includes('Skupinová akce'));
   assert.ok(ledger[0].subjectDescription.includes('Kakaová ceremonie'));
+});
+
+runTest('Samoobslužnou skupinovou akci nelze samostatně zrušit ani přesunout (zrušit může jen Eva / admin)', () => {
+  const groupBooking: Partial<Booking> = {
+    bookingType: 'group_event',
+    date: '2027-02-20',
+    time: '17:00',
+    price: 1200
+  };
+  const indivBooking: Partial<Booking> = {
+    bookingType: 'individual',
+    date: '2027-02-20',
+    time: '17:00',
+    price: 400
+  };
+
+  // Lektor ani host nemůže zrušit ani přesunout skupinovku
+  assert.strictEqual(isSelfServiceGroupEventLocked(groupBooking, false), true);
+  // Individuální rezervace zůstává odemčená
+  assert.strictEqual(isSelfServiceGroupEventLocked(indivBooking, false), false);
+  // Eva (admin) může zrušit/upravit i skupinovku
+  assert.strictEqual(isSelfServiceGroupEventLocked(groupBooking, true), false);
+
+  const farFutureNow = new Date('2027-01-01T10:00:00');
+  const blockedPolicy = calculateCancellationPolicy('2027-02-20', '17:00', 1200, farFutureNow, false, 'group_event');
+  assert.strictEqual(blockedPolicy.tier, 'full_fee');
+  assert.strictEqual(blockedPolicy.refundAmount, 0);
+  assert.strictEqual(blockedPolicy.feePercentage, 100);
+
+  const adminPolicy = calculateCancellationPolicy('2027-02-20', '17:00', 1200, farFutureNow, true, 'group_event');
+  assert.strictEqual(adminPolicy.tier, 'full_refund');
+  assert.strictEqual(adminPolicy.refundAmount, 1200);
+  assert.strictEqual(adminPolicy.feeAmount, 0);
 });
 
 // ==========================================

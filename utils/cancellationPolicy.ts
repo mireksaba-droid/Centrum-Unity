@@ -19,12 +19,20 @@ export interface CancellationPolicyResult {
 
 export const CANCELLATION_POLICY_EFFECTIVE_DATE = '2026-11-01';
 
+export function isSelfServiceGroupEventLocked(
+  booking?: { bookingType?: string } | null,
+  isAdminOverride: boolean = false
+): boolean {
+  return !isAdminOverride && booking?.bookingType === 'group_event';
+}
+
 export function calculateCancellationPolicy(
   dateStr: string,
   timeStr: string,
   price: number,
   now: Date = new Date(),
-  isAdminOverride: boolean = false
+  isAdminOverride: boolean = false,
+  bookingType?: 'individual' | 'group_event'
 ): CancellationPolicyResult {
   const [y, m, d] = (dateStr || '').split('-').map(Number);
   const [hh, mm] = (timeStr || '00:00').split(':').map(Number);
@@ -50,6 +58,21 @@ export function calculateCancellationPolicy(
       refundAmount: validPrice,
       label: 'Zrušeno administrátorkou Evou (100 % vrácení)',
       description: 'Zrušení ze strany studia: lektorovi se vrací 100 % zaplacené částky (storno poplatek 0 Kč) bez ohledu na čas do začátku lekce.'
+    };
+  }
+
+  // Samoobslužná skupinová akce (M2): lektor ani host ji nemůže samostatně zrušit ani bezplatně přesunout.
+  if (bookingType === 'group_event') {
+    return {
+      hoursDifference,
+      daysDifference,
+      tier: 'full_fee',
+      feePercentage: 100,
+      refundPercentage: 0,
+      feeAmount: validPrice,
+      refundAmount: 0,
+      label: 'Skupinová akce – nelze samostatně zrušit',
+      description: 'Rezervaci skupinové akce není možné samostatně zrušit ani bezplatně přesunout. Pro případnou úpravu nebo storno kontaktujte administrátorku Evu.'
     };
   }
 

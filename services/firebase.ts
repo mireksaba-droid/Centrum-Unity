@@ -202,9 +202,17 @@ export const updateBookingInFirestore = async (bookingId: string, data: Partial<
             if (response.ok) {
                 const resData = await response.json();
                 if (resData.success) return true;
+            } else {
+                const errData = await response.json().catch(() => null);
+                if (response.status === 403 || response.status === 409) {
+                    throw new Error(errData?.error || `Operace byla zamítnuta (${response.status}).`);
+                }
             }
         }
-    } catch (error) {
+    } catch (error: any) {
+        if (error?.message && (error.message.includes('skupinové akce') || error.message.includes('koliz') || error.message.includes('přednost') || error.message.includes('zamítnuta'))) {
+            throw error;
+        }
         console.warn("Server-side updateBooking failed, falling back to direct Firestore:", error);
     }
 
