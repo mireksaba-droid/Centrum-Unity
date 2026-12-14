@@ -808,7 +808,7 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
                                         {isGroupEventLocked && (
                                             <div className="flex items-center gap-1.5 text-[11px] font-medium text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
                                                 <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                                                <span>Skupinovou akci nelze samostatně zrušit ani přesunout – pro úpravu kontaktujte administrátorku Evu.</span>
+                                                <span>Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.</span>
                                             </div>
                                         )}
                                     </div>
@@ -1043,7 +1043,7 @@ const PractitionerDashboard: React.FC<PractitionerDashboardProps> = ({
 
                       {isGroupEventLocked ? (
                           <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 text-left mb-5 text-xs text-indigo-900 leading-relaxed">
-                              Rezervaci skupinové akce není možné samostatně zrušit ani bezplatně přesunout. Pro případnou úpravu nebo storno kontaktujte prosím administrátorku Evu.
+                              Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.
                           </div>
                       ) : (
                       <>

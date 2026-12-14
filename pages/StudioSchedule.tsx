@@ -1139,7 +1139,7 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                             <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-950">
                                                 <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
                                                 <span>
-                                                    <strong>Závazná rezervace:</strong> Skupinovou akci nelze v systému samostatně zrušit ani bezplatně přesunout. Pro úpravu nebo storno kontaktujte administrátorku Evu.
+                                                    <strong>Závazná rezervace:</strong> Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.
                                                 </span>
                                             </div>
                                         </div>
@@ -1670,10 +1670,10 @@ const StudioSchedule: React.FC<StudioScheduleProps> = ({
                                 <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs space-y-1.5">
                                     <div className="font-bold text-indigo-950 flex items-center gap-2">
                                         <Lock className="w-4 h-4 text-indigo-600 shrink-0" />
-                                        <span>Skupinovou akci nelze samostatně zrušit ani přesunout</span>
+                                        <span>Skupinovou akci nelze rušit ani upravovat</span>
                                     </div>
                                     <p className="text-indigo-900 text-[11px] leading-relaxed">
-                                        Rezervace skupinové akce jsou pevné a v systému je není možné samostatně zrušit ani bezplatně přesunout. Pokud potřebujete termín výjimečně upravit nebo stornovat, kontaktujte prosím administrátorku Evu.
+                                        Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.
                                     </p>
                                 </div>
                             ) : bookingToCancel.paymentId ? (

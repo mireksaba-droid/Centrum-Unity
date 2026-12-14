@@ -110,8 +110,8 @@ const RescheduleModal: React.FC<RescheduleModalProps> = ({
                         <div className="text-xs leading-relaxed">
                             {isGroupEventLocked ? (
                                 <>
-                                    <strong className="block font-bold text-sm text-red-800 mb-0.5">Skupinovou akci nelze samostatně přesunout</strong>
-                                    Rezervaci skupinové akce není možné v systému samostatně přesunout ani zrušit. Pro úpravu termínu kontaktujte administrátorku Evu.
+                                    <strong className="block font-bold text-sm text-red-800 mb-0.5">Skupinovou akci nelze upravovat</strong>
+                                    Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.
                                 </>
                             ) : hasAlreadyRescheduled ? (
                                 <>

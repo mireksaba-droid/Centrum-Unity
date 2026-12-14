@@ -60,7 +60,7 @@ const TermsPage: React.FC = () => {
                     </div>
                     <div className="mt-3 p-3.5 bg-indigo-50/80 border border-indigo-200/80 rounded-xl text-stone-700 text-xs">
                         <strong>Skupinové akce (rezervace Velkého sálu):</strong><br/>
-                        Rezervaci skupinové akce není možné v systému samostatně zrušit ani bezplatně přesunout. Případné úpravy nebo storno řeší výhradně provozovatel studia (Eva).
+                        Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem studia (Evou).
                     </div>
                     <div className="mt-3 p-3.5 bg-blue-50/80 border border-blue-200/80 rounded-xl text-stone-700 text-xs">
                         <strong>Zrušení ze strany studia (ochrana lektora):</strong><br/>

@@ -195,8 +195,7 @@ export const generateConfirmationEmail = (
           <div style="background:#fff;border-left:3px solid #4f46e5;padding:12px 16px;">
             <div style="color:#1c1917;font-size:13px;font-weight:700;margin-bottom:4px;">Storno podmínky – Skupinová akce</div>
             <div style="color:#78716c;font-size:13px;line-height:1.6;">
-              • Rezervaci skupinové akce není možné v systému samostatně zrušit ani bezplatně přesunout.<br/>
-              • Pokud potřebujete termín výjimečně upravit nebo zrušit, kontaktujte prosím administrátorku Evu.
+              • Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.
             </div>
           </div>` : `
           <div style="background:#fff;border-left:3px solid #6b8f71;padding:12px 16px;">
