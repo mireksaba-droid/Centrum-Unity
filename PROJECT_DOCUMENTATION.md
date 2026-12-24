@@ -115,12 +115,12 @@ Uživatel vybere profil a zadá PIN. Po ověření (dnes na klientovi) zavolá `
    - Při rezervaci **Velkého sálu (Místnost 2)** v `StudioSchedule.tsx` může lektor či externista zvolit typ rezervace **„Skupinová akce“** (místo individuálního sezení 1-on-1), volitelně doplnit název akce (`serviceName`) a zvolit přípravu sálu (*Volný sál*, *Lehátko*, *Futon*).
    - Platí stejná jednotná hodinová sazba jako pro individuální pronájmy (`350 Kč/h` do 31. 12. 2026, `400 Kč/h` pro objednávky od 1. 1. 2027).
    - V kalendáři ostatních lektorů i v ICS feedech se termín jasně zobrazuje jako **„Skupinová akce“** včetně požadované přípravy sálu, aby lektoři věděli, jak sál připravit/uklidit.
-   - **Závaznost bez možnosti samostatného storna a přesunu:** Lektor ani host nemůže samoobslužnou skupinovou akci sám zrušit ani bezplatně přesunout (blokováno v UI `StudioSchedule.tsx`, `PractitionerDashboard.tsx`, `RescheduleModal.tsx`, ve store `useStore.ts` i na serveru). Stornovat nebo přesunout ji může pouze administrátorka Eva; prodloužení a změna přípravy sálu zůstávají lektorovi dostupné.
+   - **Závaznost bez možnosti samostatného storna a přesunu:** Lektor ani host nemůže samoobslužnou skupinovou akci sám zrušit ani bezplatně přesunout (blokováno v UI `StudioSchedule.tsx`, `PractitionerDashboard.tsx`, `RescheduleModal.tsx`, ve store `useStore.ts` i na serveru). Stornovat nebo přesunout ji může pouze administrátorka Eva; prodloužení a změna přípravy sálu zůstávají lektorovi dostupné. V UI, potvrzovacím e-mailu i obchodních podmínkách je sjednocený text: *„Rezervaci skupinové akce nelze rušit ani upravovat, pouze po dohodě s provozovatelem.“*
    - Po potvrzení/zaplacení akce automaticky odejde upozornění správkyni Evě (`generateAdminSelfServiceGroupEventEmail`), aby o akci věděla a mohla pomoci s propagací na Instagramu.
 2. **Veřejné skupinové události s prodejem vstupenek (`GroupEvent`):**
    - Admin vytvoří `GroupEvent` pro Velkou místnost s kapacitou, cenou a volbou přípravy sálu (`equipment`). Vygeneruje se veřejná URL `/event/:eventId`. Klient se registruje; Firestore **transakce** hlídá, že se nepřekročí kapacita.
    - **Pravidlo počítání kapacity:** Do celkové obsazenosti akce se započítávají pouze aktivní registrace (ve stavu `paid`, `awaiting_payment` atd.). Stornované registrace (`cancelled`) automaticky uvolňují kapacitu zpět.
-   - **Notifikace pro správce (Eva):** Při každé nové registraci či změně stavu registrace na skupinovou akci je automaticky odesílán e-mail na adresu správkyně `kadlecova-eva@seznam.cz` (nebo dle env `ADMIN_NOTIFICATION_EMAIL` / profilu `admin`), viz sekce 6.
+   - **Notifikace pro správce (Eva):** Při nových registracích (`free` / `awaiting_payment`) a stornech registrací na skupinovou akci je automaticky odesílán e-mail na adresu správkyně `kadlecova-eva@seznam.cz` (nebo dle env `ADMIN_NOTIFICATION_EMAIL` / profilu `admin`); e-maily o přijatých platbách a kopie dokladů se Evě neposílají — stahuje si je v Adminu, viz sekce 6.
 
 ### D. Administrátorský tok
 Dashboard s metrikami (příjmy, vytíženost), master kalendář se jmény lektorů, správa profilů, rezervací a událostí. Při kolizi skupinové události s rezervací lektora se otevře modál pro přesun (Reschedule).
@@ -322,6 +322,10 @@ Cílem je kontejnerové prostředí (např. Google Cloud Run):
 - `cancelBooking`: zrušit lze jen vlastní rezervaci nebo jako admin.
 - `resetData` → `/api/admin/reset-data`: hard reset dat jen pro admina přes chráněný endpoint.
 - Akce měnící data (storno, přesun) se okamžitě synchronizují do Firestore.
+
+### Závislosti a bezpečnostní aktualizace (`package.json` / `package-lock.json`)
+- Poslední kontrola `npm audit`: **0 vulnerabilities** (vyřešeny všechny dosavadní Dependabot alerty včetně `react-router` / `react-router-dom` `^7.18.7` a tranzitivních závislostí přes `overrides`).
+- Poslední dávka oprav (prosinec 2026): `vite` `^6.4.6` (override i `devDependencies`), `es-toolkit` `^1.54.0`, `domutils` `^4.1.2` + kompatibilní `htmlparser2` `^12.0.0`, `semver` `^6.3.2` (pro spotřebitele větve 6.x) a scoped override `semver` `^7.8.6` pro `jsonwebtoken` a `@typescript-eslint/typescript-estree` (spolu s `minimatch` `^11.0.11`).
 
 ## 10. Architektura a výkon
 - **UUID:** registrace používají `crypto.randomUUID()`; rezervace mají deterministické `id` (slot), což slouží i jako ochrana proti dvojité rezervaci v transakci.
